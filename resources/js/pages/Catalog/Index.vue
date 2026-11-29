@@ -143,7 +143,7 @@ const resetAllFilters = () => {
 
         <!-- 2. Breadcrumbs Sub-nav (Sesuai Screenshot: Beranda / Katalog Laptop) -->
         <div class="relative z-20 border-b border-white/5 bg-[#060A12]/80 py-3.5 backdrop-blur-md">
-            <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div class="mx-auto w-full max-w-[1600px] px-6 sm:px-8 lg:px-12 xl:px-16">
                 <nav class="flex items-center gap-2 text-xs font-medium text-[#A4AEBB]">
                     <Link href="/" class="transition hover:text-[#00EFA5]">
                         Beranda
@@ -155,8 +155,8 @@ const resetAllFilters = () => {
         </div>
 
         <!-- 3. Konten Utama Katalog -->
-        <main class="relative z-10 grow px-4 py-8 sm:py-12 sm:px-6 lg:px-8">
-            <div class="mx-auto max-w-7xl">
+        <main class="relative z-10 grow px-6 sm:px-8 lg:px-12 xl:px-16 py-8 sm:py-12">
+            <div class="mx-auto w-full max-w-[1600px]">
                 <!-- Header Banner (Sesuai Screenshot User: Badge Marketplace Sivitas PNP + Judul + Deskripsi + Counter Box) -->
                 <div class="flex flex-col md:flex-row md:items-end md:justify-between gap-6 border-b border-white/5 pb-8">
                     <div>

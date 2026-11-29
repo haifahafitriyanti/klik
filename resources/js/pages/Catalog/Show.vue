@@ -83,7 +83,7 @@ const sellerStatusLabel = computed(() => {
 
         <!-- 2. Breadcrumbs Navigasi (Beranda / Katalog Laptop / Detail) -->
         <div class="relative z-20 border-b border-white/5 bg-[#060A12]/80 py-3.5 backdrop-blur-md">
-            <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div class="mx-auto w-full max-w-[1600px] px-6 sm:px-8 lg:px-12 xl:px-16">
                 <nav class="flex items-center gap-2 text-xs font-medium text-[#A4AEBB]" aria-label="Breadcrumb">
                     <Link href="/" class="transition hover:text-[#00EFA5]">
                         Beranda
@@ -101,8 +101,8 @@ const sellerStatusLabel = computed(() => {
         </div>
 
         <!-- 3. Konten Utama Halaman Detail -->
-        <main class="relative z-10 grow px-4 py-8 sm:py-12 sm:px-6 lg:px-8">
-            <div class="mx-auto max-w-7xl">
+        <main class="relative z-10 grow px-6 sm:px-8 lg:px-12 xl:px-16 py-8 sm:py-12">
+            <div class="mx-auto w-full max-w-[1600px]">
                 <!-- Tombol Kembali & Info Singkat Bar -->
                 <div class="mb-8 flex flex-wrap items-center justify-between gap-4">
                     <Link

@@ -30,7 +30,7 @@ const closeMobileMenu = () => {
 
 <template>
     <header class="sticky top-0 z-50 w-full border-b border-white/5 bg-[#060A12]/80 backdrop-blur-md transition-colors">
-        <div class="mx-auto flex h-20 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+        <div class="mx-auto flex h-20 w-full max-w-[1600px] items-center justify-between px-6 sm:px-8 lg:px-12 xl:px-16">
             <!-- Brand Logo (Sesuai Mockup KLiK) -->
             <Link :href="'/'" class="group flex items-center gap-2.5" @click="closeMobileMenu">
                 <span class="text-3xl font-black tracking-tight text-white transition-transform group-hover:scale-105">

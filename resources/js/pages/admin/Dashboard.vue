@@ -235,6 +235,16 @@ const formattedCurrentMonth = computed(() => {
     }).format(new Date());
 });
 
+// Format tanggal daftar tabel (contoh: "24 Okt 2026")
+const formatDateOnly = (dateStr: string | null) => {
+    if (!dateStr) return '-';
+    const parts = dateStr.trim().split(/\s+/);
+    if (parts.length >= 3) {
+        return `${parts[0]} ${parts[1]} ${parts[2]}`;
+    }
+    return dateStr;
+};
+
 // Helper for initials avatar
 const getInitials = (name: string) => {
     const parts = name.trim().split(/\s+/);
@@ -877,7 +887,7 @@ const getInitials = (name: string) => {
                                             {{ sub.prodi_name || (sub.kode_prodi_tidak_dikenal ? 'Prodi ?' : '-') }}
                                         </td>
                                         <td class="py-3 pr-2 whitespace-nowrap text-[11px] text-slate-400">
-                                            {{ sub.created_at?.split(' ')[0] || sub.created_at || '-' }}
+                                            {{ formatDateOnly(sub.created_at) }}
                                         </td>
                                     </tr>
 

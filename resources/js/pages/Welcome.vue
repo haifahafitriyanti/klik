@@ -92,10 +92,10 @@ const faqs = [
                 />
 
                 <!-- Atmospheric Dark Gradient Overlays (Multi-stop Fade Menuju #060A12) -->
-                <div class="absolute inset-0 z-0 bg-gradient-to-r from-[#060A12]/95 via-[#060A12]/80 to-[#060A12]/35" />
+                <div class="absolute inset-0 z-0 bg-gradient-to-r from-[#060A12]/90 via-[#060A12]/60 to-[#060A12]/20" />
                 <div class="absolute inset-x-0 bottom-0 z-0 h-48 bg-gradient-to-t from-[#060A12] via-[#060A12]/80 to-transparent" />
 
-                <div class="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                <div class="relative z-10 mx-auto w-full max-w-[1600px] px-6 sm:px-8 lg:px-12 xl:px-16">
                     <div class="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-8">
                         <!-- Hero Left Content -->
                         <div class="lg:col-span-7">
@@ -186,7 +186,7 @@ const faqs = [
 
                         <!-- Hero Right: 3D Gaming Laptop Showcase -->
                         <div class="lg:col-span-5 relative flex flex-col items-center justify-center">
-                            <div class="relative w-full max-w-[500px] transition-transform duration-700 hover:scale-[1.03]">
+                            <div class="relative w-full max-w-[580px] xl:max-w-[660px] transition-transform duration-700 hover:scale-[1.03]">
                                 <img
                                     src="/images/hero-laptop.png"
                                     alt="KLiK Laptop Marketplace Gaming Showcase"
@@ -215,7 +215,7 @@ const faqs = [
                 <!-- Subtle Centered Ambient Glow -->
                 <div class="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[300px] bg-[#00EFA5]/[0.025] blur-[150px] rounded-full" />
 
-                <div class="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                <div class="relative z-10 mx-auto w-full max-w-[1600px] px-6 sm:px-8 lg:px-12 xl:px-16">
                     <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-white/5 pb-6">
                         <div>
                             <span class="text-xs font-bold uppercase tracking-wider text-[#00EFA5]">
@@ -250,7 +250,7 @@ const faqs = [
                 <div class="pointer-events-none absolute top-10 left-1/4 w-[600px] h-[350px] bg-[#00EFA5]/[0.035] blur-[140px] rounded-full" />
                 <div class="pointer-events-none absolute bottom-10 right-1/4 w-[600px] h-[350px] bg-[#F18A38]/[0.035] blur-[140px] rounded-full" />
 
-                <div class="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                <div class="relative z-10 mx-auto w-full max-w-[1600px] px-6 sm:px-8 lg:px-12 xl:px-16">
                     <!-- Heading: Explore katalog produk & View All Link -->
                     <div class="flex items-center justify-between gap-4 border-b border-white/5 pb-6">
                         <div>
@@ -475,7 +475,7 @@ const faqs = [
                     style="background: radial-gradient(ellipse 100% 90% at 50% 100%, #81e3a1 25%, rgba(129, 227, 161, 0.6) 65%, transparent 100%);"
                 />
 
-                <div class="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                <div class="relative z-10 mx-auto w-full max-w-[1600px] px-6 sm:px-8 lg:px-12 xl:px-16">
                     <!-- Heading: Sesuai Screenshot Referensi (Tanpa Toggle Bulanan/Mingguan) -->
                     <div class="text-center max-w-2xl mx-auto">
                         <h2 class="text-3xl font-extrabold tracking-tight text-white sm:text-4xl lg:text-5xl">

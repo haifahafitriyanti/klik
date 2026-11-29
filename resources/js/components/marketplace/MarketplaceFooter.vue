@@ -18,7 +18,7 @@ const currentYear = new Date().getFullYear();
             KLiK
         </div>
 
-        <div class="relative z-10 mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div class="relative z-10 mx-auto w-full max-w-[1600px] px-6 sm:px-8 lg:px-12 xl:px-16 py-16">
             <div class="grid grid-cols-1 gap-12 md:grid-cols-2 lg:grid-cols-4">
                 <!-- Col 1: Brand Info -->
                 <div class="space-y-4 lg:col-span-2">
