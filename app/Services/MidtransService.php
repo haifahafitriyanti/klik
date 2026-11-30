@@ -6,6 +6,7 @@ use App\Models\Transaction;
 use Exception;
 use Midtrans\Config;
 use Midtrans\Snap;
+use Midtrans\Transaction as MidtransTransaction;
 
 class MidtransService
 {
@@ -91,5 +92,34 @@ class MidtransService
     public function getClientKey(): string
     {
         return (string) config('midtrans.client_key');
+    }
+
+    /**
+     * Verifikasi signature key webhook dari Midtrans.
+     * Rumus: SHA512(order_id + status_code + gross_amount + ServerKey)
+     */
+    public function isValidSignature(string $orderId, string $statusCode, string $grossAmount, string $signatureKey): bool
+    {
+        $serverKey = (string) config('midtrans.server_key');
+        $expectedSignature = hash('sha512', $orderId.$statusCode.$grossAmount.$serverKey);
+
+        return hash_equals($expectedSignature, $signatureKey);
+    }
+
+    /**
+     * Cek status transaksi langsung ke Midtrans Transaction Status API (FR-80).
+     *
+     * @return object|null Mengembalikan response object dari Midtrans, atau null jika tidak ditemukan / error 404
+     */
+    public function getTransactionStatus(string $orderId): ?object
+    {
+        try {
+            /** @var object $status */
+            $status = MidtransTransaction::status($orderId);
+
+            return $status;
+        } catch (Exception) {
+            return null;
+        }
     }
 }

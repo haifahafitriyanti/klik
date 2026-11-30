@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\Brand;
+use App\Models\Category;
 use App\Models\Plan;
 use App\Models\Transaction;
 use App\Models\User;
@@ -19,12 +21,26 @@ class MidtransSnapPaymentTest extends TestCase
 
     private Plan $plan;
 
+    private Category $category;
+
+    private Brand $brand;
+
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->approvedUser = User::factory()->create([
             'status_verifikasi' => 'disetujui',
+        ]);
+
+        $this->category = Category::create([
+            'nama' => 'Standard Work & Office',
+            'prioritas' => 1,
+            'kriteria' => 'Office use',
+        ]);
+
+        $this->brand = Brand::create([
+            'nama' => 'Lenovo',
         ]);
 
         $this->plan = Plan::create([

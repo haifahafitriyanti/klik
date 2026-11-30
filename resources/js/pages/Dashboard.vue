@@ -1,7 +1,66 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted } from 'vue';
-import { Head, Link, usePage } from '@inertiajs/vue3';
+import { Head, Link, usePage, useForm, router } from '@inertiajs/vue3';
 import { logout } from '@/routes';
+
+interface PhotoData {
+    id: number;
+    url: string;
+}
+
+interface ListingData {
+    id: number;
+    lapak_id: number;
+    judul: string;
+    category_id: number;
+    category_nama: string;
+    brand_id: number;
+    brand_nama: string;
+    model: string;
+    prosesor: string;
+    ram_gb: number;
+    penyimpanan: string;
+    gpu_dedicated: boolean;
+    tipe_2in1: boolean;
+    berat_kg: number | null;
+    harga: number;
+    harga_formatted: string;
+    kondisi: string;
+    deskripsi: string;
+    no_wa: string;
+    status: string;
+    sold_at: string | null;
+    created_at: string | null;
+    photos: PhotoData[];
+}
+
+interface LapakData {
+    id: number;
+    status: 'aktif' | 'jeda' | 'habis' | 'ditutup';
+    is_expired: boolean;
+    sisa_hari: number;
+    durasi_hari: number;
+    harga_saat_beli: number;
+    harga_formatted: string;
+    started_at: string;
+    expires_at: string;
+    plan: {
+        id: number;
+        nama: string;
+    };
+    active_listing: ListingData | null;
+    history_listings: ListingData[];
+}
+
+interface CategoryOption {
+    id: number;
+    nama: string;
+}
+
+interface BrandOption {
+    id: number;
+    nama: string;
+}
 
 interface ProdiCodeData {
     id: number;
@@ -19,10 +78,22 @@ interface AuthUser {
     prodi_code?: ProdiCodeData | null;
 }
 
-const page = usePage<{ auth: { user: AuthUser | null } }>();
+interface Props {
+    lapaks?: LapakData[];
+    categories?: CategoryOption[];
+    brands?: BrandOption[];
+}
+
+const props = withDefaults(defineProps<Props>(), {
+    lapaks: () => [],
+    categories: () => [],
+    brands: () => [],
+});
+
+const page = usePage<{ auth: { user: AuthUser | null }; flash?: { success?: string; error?: string } }>();
 const user = computed(() => page.props.auth?.user ?? null);
 
-// Inisial pengguna untuk avatar (misal: "Rizky Aulia" -> "RA")
+// Inisial avatar
 const userInitials = computed(() => {
     if (!user.value?.name) return 'RA';
     const parts = user.value.name.trim().split(/\s+/);
@@ -66,22 +137,125 @@ onMounted(() => {
 onUnmounted(() => {
     document.removeEventListener('click', closeUserMenu);
 });
+
+// State Modal Edit Listing
+const editingListing = ref<ListingData | null>(null);
+const isEditModalOpen = ref(false);
+
+const editForm = useForm({
+    judul: '',
+    category_id: 1,
+    brand_id: 1,
+    model: '',
+    prosesor: '',
+    ram_gb: 8,
+    penyimpanan: '',
+    gpu_dedicated: false,
+    tipe_2in1: false,
+    berat_kg: null as number | null,
+    kondisi: 'bekas_mulus',
+    harga: 0,
+    deskripsi: '',
+    no_wa: '',
+    photos: [] as File[],
+});
+
+const openEditModal = (listing: ListingData) => {
+    editingListing.value = listing;
+    editForm.judul = listing.judul;
+    editForm.category_id = listing.category_id;
+    editForm.brand_id = listing.brand_id;
+    editForm.model = listing.model;
+    editForm.prosesor = listing.prosesor;
+    editForm.ram_gb = listing.ram_gb;
+    editForm.penyimpanan = listing.penyimpanan;
+    editForm.gpu_dedicated = listing.gpu_dedicated;
+    editForm.tipe_2in1 = listing.tipe_2in1;
+    editForm.berat_kg = listing.berat_kg;
+    editForm.kondisi = listing.kondisi;
+    editForm.harga = listing.harga;
+    editForm.deskripsi = listing.deskripsi;
+    editForm.no_wa = listing.no_wa;
+    editForm.photos = [];
+    isEditModalOpen.value = true;
+};
+
+const handleEditSubmit = () => {
+    if (!editingListing.value) return;
+    editForm.put(`/listings/${editingListing.value.id}`, {
+        onSuccess: () => {
+            isEditModalOpen.value = false;
+            editingListing.value = null;
+        },
+    });
+};
+
+// State Modal Ganti Laptop (FR-38)
+const replacingListing = ref<ListingData | null>(null);
+const isReplaceModalOpen = ref(false);
+
+const replaceForm = useForm({
+    judul: '',
+    category_id: props.categories[0]?.id || 1,
+    brand_id: props.brands[0]?.id || 1,
+    model: '',
+    prosesor: '',
+    ram_gb: 8,
+    penyimpanan: '',
+    gpu_dedicated: false,
+    tipe_2in1: false,
+    berat_kg: null as number | null,
+    kondisi: 'bekas_mulus',
+    harga: 3000000,
+    deskripsi: '',
+    no_wa: '',
+    photos: [] as File[],
+});
+
+const openReplaceModal = (listing: ListingData) => {
+    replacingListing.value = listing;
+    replaceForm.reset();
+    replaceForm.no_wa = listing.no_wa; // Isi otomatis nomor WA sebelumnya
+    replaceForm.category_id = props.categories[0]?.id || 1;
+    replaceForm.brand_id = props.brands[0]?.id || 1;
+    isReplaceModalOpen.value = true;
+};
+
+const handleReplaceSubmit = () => {
+    if (!replacingListing.value) return;
+    replaceForm.post(`/listings/${replacingListing.value.id}/ganti-laptop`, {
+        onSuccess: () => {
+            isReplaceModalOpen.value = false;
+            replacingListing.value = null;
+        },
+    });
+};
+
+const onReplacePhotosChange = (e: Event) => {
+    const target = e.target as HTMLInputElement;
+    if (target.files) {
+        replaceForm.photos = Array.from(target.files);
+    }
+};
+
+// Tandai Terjual (FR-33)
+const markAsSold = (listing: ListingData) => {
+    if (!confirm(`Tandai laptop "${listing.judul}" sebagai TERJUAL? Laptop ini akan otomatis hilang dari katalog publik.`)) {
+        return;
+    }
+    router.post(`/listings/${listing.id}/terjual`);
+};
 </script>
 
 <template>
-    <Head title="Dashboard - KLiK Marketplace Laptop Mahasiswa PNP" />
+    <Head title="Dashboard Penjual - KLiK Marketplace Laptop PNP" />
 
-    <!-- Container Utama dengan Background Oren Aesthetic & Dark Slate Atmosphere -->
     <div class="relative min-h-screen bg-[#07090E] text-[#F7F9FB] antialiased selection:bg-[#F18A38] selection:text-[#0B101A] overflow-hidden flex flex-col justify-between">
-        <!-- Ambient Aesthetic Orange Glowing Effects -->
-        <!-- 1. Top Center Sunburst Orange Ambient Glow -->
-        <div class="pointer-events-none absolute -top-32 left-1/2 -translate-x-1/2 w-[850px] h-[450px] bg-gradient-to-b from-[#F18A38]/25 via-[#FF6B00]/12 to-transparent blur-[150px] rounded-full" />
-        <!-- 2. Ambient Warm Orange Sunset Glow (Kiri Bawah) -->
+        <!-- Ambient Aesthetic Glows -->
+        <div class="pointer-events-none absolute -top-32 left-1/2 -translate-x-1/2 w-[850px] h-[450px] bg-gradient-to-b from-[#F18A38]/20 via-[#FF6B00]/10 to-transparent blur-[150px] rounded-full" />
         <div class="pointer-events-none absolute bottom-0 left-0 w-[550px] h-[350px] bg-gradient-to-tr from-[#EA580C]/15 via-[#F18A38]/08 to-transparent blur-[160px] rounded-full" />
-        <!-- 3. Ambient Warm Amber Glow (Kanan) -->
-        <div class="pointer-events-none absolute top-1/3 -right-20 w-[600px] h-[400px] bg-gradient-to-l from-[#F59E0B]/12 via-[#D97706]/08 to-transparent blur-[160px] rounded-full" />
 
-        <!-- Top Header Navigation Sesuai Mockup Dashboard Pembeli -->
+        <!-- Header Navigation -->
         <header class="relative z-30 w-full border-b border-orange-500/10 bg-[#07090E]/70 backdrop-blur-md">
             <div class="mx-auto flex h-20 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
                 <!-- Brand Logo (KLiK) -->
@@ -101,7 +275,7 @@ onUnmounted(() => {
                             Katalog
                         </Link>
                         <a href="/#sewa-lapak" class="transition hover:text-[#00EFA5]">
-                            Sell
+                            Sewa Lapak
                         </a>
                         <a href="/#faq" class="transition hover:text-[#00EFA5]">
                             FAQ
@@ -111,21 +285,8 @@ onUnmounted(() => {
                         </a>
                     </nav>
 
-                    <!-- User Actions: Notification Bell + User Avatar Pill -->
+                    <!-- User Actions -->
                     <div class="flex items-center gap-3">
-                        <!-- Notification Bell -->
-                        <button
-                            type="button"
-                            class="relative flex h-10 w-10 items-center justify-center rounded-full text-white/70 hover:text-white hover:bg-white/5 transition"
-                            title="Notifikasi"
-                        >
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-                            </svg>
-                            <!-- Notification Dot -->
-                            <span class="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-[#00EFA5] ring-2 ring-[#07090E]" />
-                        </button>
-
                         <!-- User Profile Dropdown Pill -->
                         <div ref="userMenuRef" class="relative">
                             <button
@@ -152,11 +313,11 @@ onUnmounted(() => {
                             <!-- Dropdown Menu -->
                             <div
                                 v-if="isUserMenuOpen"
-                                class="absolute right-0 mt-2 w-56 rounded-2xl border border-orange-500/20 bg-[#0E131F]/95 p-2 shadow-2xl backdrop-blur-xl z-50 animate-in fade-in zoom-in-95 duration-150"
+                                class="absolute right-0 mt-2 w-56 rounded-2xl border border-orange-500/20 bg-[#0E131F]/95 p-2 shadow-2xl backdrop-blur-xl z-50"
                             >
                                 <div class="border-b border-white/10 px-3 py-2.5">
-                                    <p class="text-xs font-bold text-white truncate">{{ user?.name || 'Rizky Aulia' }}</p>
-                                    <p class="text-[11px] text-[#A4AEBB] font-mono">{{ user?.nim || '2301082014' }}</p>
+                                    <p class="text-xs font-bold text-white truncate">{{ user?.name }}</p>
+                                    <p class="text-[11px] text-[#A4AEBB] font-mono">{{ user?.nim }}</p>
                                 </div>
 
                                 <div class="py-1">
@@ -164,18 +325,12 @@ onUnmounted(() => {
                                         href="/"
                                         class="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white/80 hover:bg-white/5 hover:text-[#00EFA5] transition"
                                     >
-                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                                            <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-                                        </svg>
                                         Beranda Marketplace
                                     </Link>
                                     <Link
                                         href="/katalog"
                                         class="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white/80 hover:bg-white/5 hover:text-[#00EFA5] transition"
                                     >
-                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16" />
-                                        </svg>
                                         Jelajahi Katalog
                                     </Link>
                                 </div>
@@ -187,9 +342,6 @@ onUnmounted(() => {
                                         as="button"
                                         class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-400 hover:bg-rose-500/10 transition text-left"
                                     >
-                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                                            <path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                                        </svg>
                                         Keluar
                                     </Link>
                                 </div>
@@ -202,77 +354,236 @@ onUnmounted(() => {
 
         <!-- Main Content Area -->
         <main class="relative z-10 grow px-4 py-8 sm:py-12 sm:px-6 lg:px-8">
-            <div class="mx-auto max-w-4xl">
+            <div class="mx-auto max-w-5xl">
                 <!-- Page Title -->
-                <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-white mb-8">
-                    Dashboard
-                </h1>
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
+                    <div>
+                        <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                            Dashboard Penjual
+                        </h1>
+                        <p class="text-xs sm:text-sm text-[#A4AEBB] mt-1">
+                            Kelola lapak sewa digital dan status listing laptop bekas Anda di KLiK.
+                        </p>
+                    </div>
 
-                <!-- Card 1: Status Pengajuan Penjualan (Sesuai Gambar "Dashboard Pembeli.png") -->
-                <div class="relative overflow-hidden rounded-3xl border border-orange-500/20 bg-[#0E131F]/90 p-8 sm:p-14 text-center shadow-[0_8px_32px_rgba(241,138,56,0.08)] backdrop-blur-xl transition hover:border-orange-500/35">
-                    <!-- Subtle Glow Inside Card -->
-                    <div class="pointer-events-none absolute -top-20 left-1/2 -translate-x-1/2 w-96 h-40 bg-[#F18A38]/10 blur-[80px] rounded-full" />
+                    <a
+                        href="/#sewa-lapak"
+                        class="inline-flex items-center justify-center gap-2 rounded-xl bg-[#00EFA5] px-5 py-2.5 text-xs font-extrabold text-[#0B101A] shadow-[0_0_20px_rgba(0,239,165,0.3)] hover:bg-[#00d694] transition"
+                    >
+                        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+                        </svg>
+                        Sewa Lapak Baru
+                    </a>
+                </div>
 
-                    <!-- Orange Laptop Outline Icon (Sesuai Request) -->
+                <!-- Flash Message Alerts -->
+                <div v-if="page.props.flash?.success" class="mb-6 rounded-2xl bg-[#00EFA5]/10 border border-[#00EFA5]/30 p-4 text-xs font-semibold text-[#00EFA5] flex items-center gap-2">
+                    <span>✓ {{ page.props.flash.success }}</span>
+                </div>
+                <div v-if="page.props.flash?.error" class="mb-6 rounded-2xl bg-red-500/10 border border-red-500/30 p-4 text-xs font-semibold text-red-300 flex items-center gap-2">
+                    <span>⚠ {{ page.props.flash.error }}</span>
+                </div>
+
+                <!-- STATE 1: KOSONG / BELUM MENGAJUKAN PENJUALAN (FR-32) -->
+                <div
+                    v-if="lapaks.length === 0"
+                    class="relative overflow-hidden rounded-3xl border border-orange-500/20 bg-[#0E131F]/90 p-8 sm:p-14 text-center shadow-[0_8px_32px_rgba(241,138,56,0.08)] backdrop-blur-xl"
+                >
                     <div class="mx-auto mb-6 flex h-16 w-16 items-center justify-center">
-                        <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            class="h-12 w-12 text-[#F18A38] drop-shadow-[0_0_12px_rgba(241,138,56,0.35)]"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            stroke="currentColor"
-                            stroke-width="1.75"
-                        >
-                            <!-- Laptop Open Display -->
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 text-[#F18A38]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
                             <rect x="3" y="4" width="18" height="12" rx="1.5" />
-                            <!-- Laptop Keyboard / Base -->
                             <path stroke-linecap="round" stroke-linejoin="round" d="M2 18h20a1 1 0 011 1v1H1v-1a1 1 0 011-1z" />
-                            <!-- Trackpad notch -->
                             <path stroke-linecap="round" stroke-linejoin="round" d="M10 18h4" />
                         </svg>
                     </div>
 
-                    <!-- Heading -->
                     <h2 class="text-xl sm:text-2xl font-bold text-white tracking-tight">
                         Kamu belum mengajukan penjualan
                     </h2>
-
-                    <!-- Description Subtitle -->
                     <p class="mx-auto mt-3 max-w-lg text-xs sm:text-sm text-[#A4AEBB] leading-relaxed">
                         Ingin menjual laptopmu? Sewa lapak untuk memasang satu laptop selama masa sewa, lalu pembeli menghubungimu lewat WhatsApp.
                     </p>
 
-                    <!-- Action Button: Sewa Lapak (Outlined Orange Line Sesuai Request) -->
                     <div class="mt-8 flex flex-col items-center justify-center gap-3">
                         <a
                             href="/#sewa-lapak"
-                            class="inline-flex items-center justify-center rounded-xl sm:rounded-2xl border-2 border-[#F18A38] bg-transparent px-8 py-3 text-sm font-bold text-[#F18A38] transition-all duration-200 hover:bg-[#F18A38]/10 hover:text-[#FFA048] hover:border-[#FFA048] hover:shadow-[0_0_20px_rgba(241,138,56,0.35)] hover:scale-[1.02]"
+                            class="inline-flex items-center justify-center rounded-xl sm:rounded-2xl border-2 border-[#F18A38] bg-transparent px-8 py-3 text-sm font-bold text-[#F18A38] transition hover:bg-[#F18A38]/10 hover:shadow-[0_0_20px_rgba(241,138,56,0.35)]"
                         >
                             Sewa Lapak
                         </a>
-
-                        <!-- Secondary Link: Jelajahi Katalog (Warna Putih Sesuai Request) -->
-                        <Link
-                            href="/katalog"
-                            class="text-xs sm:text-sm font-semibold text-white hover:text-white/80 hover:underline transition"
-                        >
+                        <Link href="/katalog" class="text-xs sm:text-sm font-semibold text-white hover:underline transition">
                             Jelajahi Katalog
                         </Link>
                     </div>
                 </div>
 
-                <!-- Card 2: Profil & Identitas Terverifikasi (Sesuai Gambar "Dashboard Pembeli.png") -->
-                <div class="mt-6 rounded-2xl border border-orange-500/20 bg-[#0E131F]/90 px-6 py-5 shadow-[0_8px_32px_rgba(241,138,56,0.06)] backdrop-blur-xl transition hover:border-orange-500/35">
+                <!-- STATE 2: MEMILIKI DAFTAR LAPAK (FR-32, FR-34, FR-38) -->
+                <div v-else class="space-y-8">
+                    <div
+                        v-for="lapak in lapaks"
+                        :key="lapak.id"
+                        class="rounded-3xl border border-white/10 bg-[#0E131F]/90 p-6 sm:p-8 backdrop-blur-xl shadow-xl transition"
+                    >
+                        <!-- Lapak Header & Meta -->
+                        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-white/5 pb-6">
+                            <div>
+                                <div class="flex items-center gap-3">
+                                    <h2 class="text-lg sm:text-xl font-bold text-white">
+                                        Lapak #{{ lapak.id }} - {{ lapak.plan.nama }}
+                                    </h2>
+                                    <span
+                                        class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-extrabold uppercase tracking-wider"
+                                        :class="{
+                                            'bg-[#00EFA5]/10 text-[#00EFA5] border border-[#00EFA5]/30': lapak.status === 'aktif',
+                                            'bg-amber-500/10 text-amber-300 border border-amber-500/30': lapak.status === 'jeda',
+                                            'bg-red-500/10 text-red-300 border border-red-500/30': lapak.status === 'habis' || lapak.status === 'ditutup'
+                                        }"
+                                    >
+                                        {{ lapak.status }}
+                                    </span>
+                                </div>
+                                <p class="text-xs text-[#A4AEBB] mt-1">
+                                    Masa aktif: {{ new Date(lapak.started_at).toLocaleDateString('id-ID') }} s/d {{ new Date(lapak.expires_at).toLocaleDateString('id-ID') }}
+                                </p>
+                            </div>
+
+                            <!-- Masa Sewa Badge -->
+                            <div class="flex items-center gap-3">
+                                <div class="text-right">
+                                    <span class="block text-[11px] text-[#A4AEBB]">Sisa Masa Sewa:</span>
+                                    <span
+                                        class="text-sm sm:text-base font-extrabold font-mono"
+                                        :class="lapak.status === 'aktif' && !lapak.is_expired ? 'text-[#00EFA5]' : 'text-red-400'"
+                                    >
+                                        {{ lapak.status === 'aktif' && !lapak.is_expired ? `${lapak.sisa_hari} Hari Lagi` : 'Masa Sewa Habis' }}
+                                    </span>
+                                </div>
+
+                                <a
+                                    v-if="lapak.status === 'habis'"
+                                    href="/#sewa-lapak"
+                                    class="rounded-xl border border-[#00EFA5]/40 bg-[#00EFA5]/10 px-4 py-2 text-xs font-bold text-[#00EFA5] hover:bg-[#00EFA5]/20 transition"
+                                >
+                                    Beli Lapak Baru
+                                </a>
+                            </div>
+                        </div>
+
+                        <!-- Lapak Body: Active Listing -->
+                        <div class="mt-6">
+                            <h3 class="text-xs font-bold uppercase tracking-wider text-[#A4AEBB] mb-4">
+                                Listing Laptop Aktif di Katalog
+                            </h3>
+
+                            <div v-if="lapak.active_listing" class="rounded-2xl border border-white/5 bg-black/40 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+                                <div class="flex items-center gap-4">
+                                    <img
+                                        v-if="lapak.active_listing.photos[0]"
+                                        :src="lapak.active_listing.photos[0].url"
+                                        :alt="lapak.active_listing.judul"
+                                        class="h-20 w-24 rounded-xl object-cover border border-white/10"
+                                    />
+                                    <div v-else class="h-20 w-24 rounded-xl bg-white/5 flex items-center justify-center text-xs text-[#A4AEBB] border border-white/10">
+                                        Foto Laptop
+                                    </div>
+
+                                    <div>
+                                        <div class="flex items-center gap-2">
+                                            <span class="inline-flex rounded-md bg-[#00EFA5]/10 px-2 py-0.5 text-[10px] font-bold text-[#00EFA5] border border-[#00EFA5]/20">
+                                                Aktif Tayang
+                                            </span>
+                                            <span class="text-xs text-[#A4AEBB]">{{ lapak.active_listing.brand_nama }} &bull; {{ lapak.active_listing.category_nama }}</span>
+                                        </div>
+                                        <h4 class="text-base font-bold text-white mt-1">
+                                            {{ lapak.active_listing.judul }}
+                                        </h4>
+                                        <p class="text-sm font-extrabold text-[#00EFA5] font-mono mt-0.5">
+                                            {{ lapak.active_listing.harga_formatted }}
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <!-- Actions untuk Listing Aktif (Edit & Tandai Terjual) -->
+                                <div class="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                                    <button
+                                        type="button"
+                                        @click="openEditModal(lapak.active_listing)"
+                                        class="grow sm:grow-0 rounded-xl border border-white/20 bg-white/5 px-4 py-2.5 text-xs font-bold text-white hover:bg-white/10 transition"
+                                    >
+                                        Edit Spesifikasi
+                                    </button>
+                                    <button
+                                        type="button"
+                                        @click="markAsSold(lapak.active_listing)"
+                                        class="grow sm:grow-0 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs font-bold text-amber-300 hover:bg-amber-500/20 transition"
+                                    >
+                                        Tandai Terjual
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- Jika tidak ada listing aktif pada lapak ini -->
+                            <div v-else class="rounded-2xl border border-dashed border-white/10 bg-black/20 p-6 text-center">
+                                <p class="text-xs text-[#A4AEBB]">
+                                    Tidak ada laptop yang sedang aktif tayang pada lapak ini.
+                                </p>
+                            </div>
+                        </div>
+
+                        <!-- Riwayat Listing Sebelumnya & Tombol Ganti Laptop (FR-38) -->
+                        <div v-if="lapak.history_listings.length > 0" class="mt-6 pt-6 border-t border-white/5">
+                            <h3 class="text-xs font-bold uppercase tracking-wider text-[#A4AEBB] mb-3">
+                                Riwayat Laptop Sebelumnya
+                            </h3>
+
+                            <div class="space-y-3">
+                                <div
+                                    v-for="hist in lapak.history_listings"
+                                    :key="hist.id"
+                                    class="rounded-xl border border-white/5 bg-black/20 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+                                >
+                                    <div>
+                                        <div class="flex items-center gap-2">
+                                            <span
+                                                class="rounded px-2 py-0.5 text-[10px] font-bold uppercase"
+                                                :class="hist.status === 'terjual' ? 'bg-amber-500/15 text-amber-300' : 'bg-white/10 text-white/60'"
+                                            >
+                                                {{ hist.status }}
+                                            </span>
+                                            <span class="text-xs font-bold text-white">{{ hist.judul }}</span>
+                                        </div>
+                                        <p class="text-[11px] text-[#A4AEBB] mt-1">
+                                            Harga: {{ hist.harga_formatted }} &bull; Terjual: {{ hist.sold_at ? new Date(hist.sold_at).toLocaleDateString('id-ID') : '-' }}
+                                        </p>
+                                    </div>
+
+                                    <!-- Tombol Ganti Laptop (FR-38): Aktif hanya jika lapak aktif, belum lewat waktu, dan belum ada listing aktif -->
+                                    <div v-if="lapak.status === 'aktif' && !lapak.is_expired && !lapak.active_listing && hist.status === 'terjual'">
+                                        <button
+                                            type="button"
+                                            @click="openReplaceModal(hist)"
+                                            class="rounded-xl bg-[#00EFA5] px-4 py-2 text-xs font-extrabold text-[#0B101A] shadow-[0_0_15px_rgba(0,239,165,0.3)] hover:bg-[#00d694] transition"
+                                        >
+                                            Ganti Laptop Baru (FR-38)
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Card Identitas Profil Mahasiswa Terverifikasi -->
+                <div class="mt-8 rounded-2xl border border-orange-500/20 bg-[#0E131F]/90 px-6 py-5 shadow-[0_8px_32px_rgba(241,138,56,0.06)] backdrop-blur-xl">
                     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-5">
-                        <!-- Left Section: Avatar + Name + Campus -->
                         <div class="flex items-center gap-3.5">
-                            <!-- Initials Avatar Circle (RA) -->
-                            <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#00EFA5]/15 text-sm font-bold text-[#00EFA5] border border-[#00EFA5]/35 shadow-[0_0_12px_rgba(0,239,165,0.15)]">
+                            <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#00EFA5]/15 text-sm font-bold text-[#00EFA5] border border-[#00EFA5]/35">
                                 {{ userInitials }}
                             </div>
                             <div>
                                 <h3 class="text-sm sm:text-base font-bold text-white tracking-tight">
-                                    {{ user?.name || 'Rizky Aulia' }}
+                                    {{ user?.name }}
                                 </h3>
                                 <p class="text-xs text-[#A4AEBB]">
                                     Politeknik Negeri Padang
@@ -280,31 +591,18 @@ onUnmounted(() => {
                             </div>
                         </div>
 
-                        <!-- Right Section: NIM + Program Studi + Badge Terverifikasi -->
                         <div class="flex flex-wrap items-center justify-between sm:justify-end gap-6 sm:gap-10 border-t border-white/5 pt-4 sm:border-0 sm:pt-0">
-                            <!-- Column NIM -->
                             <div>
                                 <span class="block text-[11px] font-medium text-[#A4AEBB]">NIM</span>
-                                <span class="text-xs sm:text-sm font-bold text-white font-mono">
-                                    {{ user?.nim || '2301082014' }}
-                                </span>
+                                <span class="text-xs sm:text-sm font-bold text-white font-mono">{{ user?.nim }}</span>
                             </div>
-
-                            <!-- Column Program Studi -->
                             <div>
-                                <span class="block text-[11px] font-medium text-[#A4AEBB]">Program studi</span>
-                                <span class="text-xs sm:text-sm font-bold text-white">
-                                    {{ prodiName }}
-                                </span>
+                                <span class="block text-[11px] font-medium text-[#A4AEBB]">Program Studi</span>
+                                <span class="text-xs sm:text-sm font-bold text-white">{{ prodiName }}</span>
                             </div>
-
-                            <!-- Badge Terverifikasi (Green Check Pill) -->
                             <div>
-                                <span class="inline-flex items-center gap-1.5 rounded-full border border-[#00EFA5]/30 bg-[#00EFA5]/10 px-3 py-1 text-xs font-semibold text-[#00EFA5] shadow-[0_0_12px_rgba(0,239,165,0.15)]">
-                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 stroke-[2.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                                    </svg>
-                                    Terverifikasi
+                                <span class="inline-flex items-center gap-1.5 rounded-full border border-[#00EFA5]/30 bg-[#00EFA5]/10 px-3 py-1 text-xs font-semibold text-[#00EFA5]">
+                                    ✓ Terverifikasi
                                 </span>
                             </div>
                         </div>
@@ -313,7 +611,165 @@ onUnmounted(() => {
             </div>
         </main>
 
-        <!-- Subtle Footer Minimalis -->
+        <!-- MODAL EDIT SPESIFIKASI LISTING -->
+        <div v-if="isEditModalOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+            <div class="relative w-full max-w-2xl rounded-3xl border border-white/10 bg-[#0E1522] p-6 sm:p-8 shadow-2xl my-8">
+                <div class="flex items-center justify-between border-b border-white/10 pb-4 mb-6">
+                    <h3 class="text-lg font-bold text-white">Edit Spesifikasi Listing</h3>
+                    <button type="button" @click="isEditModalOpen = false" class="text-[#A4AEBB] hover:text-white">&times;</button>
+                </div>
+
+                <form @submit.prevent="handleEditSubmit" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Judul Listing</label>
+                        <input v-model="editForm.judul" type="text" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Kategori</label>
+                            <select v-model="editForm.category_id" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white">
+                                <option v-for="cat in categories" :key="cat.id" :value="cat.id">{{ cat.nama }}</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Brand</label>
+                            <select v-model="editForm.brand_id" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white">
+                                <option v-for="br in brands" :key="br.id" :value="br.id">{{ br.nama }}</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Model</label>
+                            <input v-model="editForm.model" type="text" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Prosesor</label>
+                            <input v-model="editForm.prosesor" type="text" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">RAM (GB)</label>
+                            <input v-model.number="editForm.ram_gb" type="number" min="1" max="128" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Penyimpanan</label>
+                            <input v-model="editForm.penyimpanan" type="text" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Harga (Rp)</label>
+                            <input v-model.number="editForm.harga" type="number" min="100000" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Nomor WhatsApp Pembeli Menghubungi</label>
+                        <input v-model="editForm.no_wa" type="text" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Deskripsi & Kondisi</label>
+                        <textarea v-model="editForm.deskripsi" rows="3" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required></textarea>
+                    </div>
+
+                    <div class="flex justify-end gap-3 pt-4 border-t border-white/10">
+                        <button type="button" @click="isEditModalOpen = false" class="rounded-xl px-5 py-2.5 text-xs font-bold text-white hover:bg-white/10 transition">Batal</button>
+                        <button type="submit" :disabled="editForm.processing" class="rounded-xl bg-[#00EFA5] px-6 py-2.5 text-xs font-extrabold text-[#0B101A] hover:bg-[#00d694] transition">
+                            {{ editForm.processing ? 'Menyimpan...' : 'Simpan Perubahan' }}
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- MODAL GANTI LAPTOP (FR-38) -->
+        <div v-if="isReplaceModalOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+            <div class="relative w-full max-w-2xl rounded-3xl border border-[#00EFA5]/30 bg-[#0E1522] p-6 sm:p-8 shadow-2xl my-8">
+                <div class="flex items-center justify-between border-b border-white/10 pb-4 mb-6">
+                    <div>
+                        <h3 class="text-lg font-bold text-white">Pasang Laptop Pengganti (FR-38)</h3>
+                        <p class="text-xs text-[#A4AEBB] mt-0.5">Laptop sebelumnya telah terjual. Manfaatkan sisa masa sewa lapak Anda untuk laptop lain.</p>
+                    </div>
+                    <button type="button" @click="isReplaceModalOpen = false" class="text-[#A4AEBB] hover:text-white">&times;</button>
+                </div>
+
+                <form @submit.prevent="handleReplaceSubmit" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Judul Laptop Baru</label>
+                        <input v-model="replaceForm.judul" type="text" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" placeholder="Contoh: Lenovo Legion 5 Pro RTX 3060" required />
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Kategori</label>
+                            <select v-model="replaceForm.category_id" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white">
+                                <option v-for="cat in categories" :key="cat.id" :value="cat.id">{{ cat.nama }}</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Brand</label>
+                            <select v-model="replaceForm.brand_id" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white">
+                                <option v-for="br in brands" :key="br.id" :value="br.id">{{ br.nama }}</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Model</label>
+                            <input v-model="replaceForm.model" type="text" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Prosesor</label>
+                            <input v-model="replaceForm.prosesor" type="text" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">RAM (GB)</label>
+                            <input v-model.number="replaceForm.ram_gb" type="number" min="1" max="128" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Penyimpanan</label>
+                            <input v-model="replaceForm.penyimpanan" type="text" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Harga (Rp)</label>
+                            <input v-model.number="replaceForm.harga" type="number" min="100000" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Foto Laptop Baru (1 - 5 foto)</label>
+                        <input type="file" @change="onReplacePhotosChange" multiple accept="image/*" class="w-full text-xs text-[#A4AEBB]" required />
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Nomor WhatsApp</label>
+                        <input v-model="replaceForm.no_wa" type="text" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Deskripsi Laptop</label>
+                        <textarea v-model="replaceForm.deskripsi" rows="3" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required></textarea>
+                    </div>
+
+                    <div class="flex justify-end gap-3 pt-4 border-t border-white/10">
+                        <button type="button" @click="isReplaceModalOpen = false" class="rounded-xl px-5 py-2.5 text-xs font-bold text-white hover:bg-white/10 transition">Batal</button>
+                        <button type="submit" :disabled="replaceForm.processing" class="rounded-xl bg-[#00EFA5] px-6 py-2.5 text-xs font-extrabold text-[#0B101A] hover:bg-[#00d694] transition">
+                            {{ replaceForm.processing ? 'Memproses...' : 'Terbitkan Laptop Baru' }}
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Footer -->
         <footer class="relative z-10 border-t border-white/5 py-6 text-center text-xs text-[#A4AEBB]/60">
             <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
                 &copy; {{ new Date().getFullYear() }} KLiK &bull; Marketplace Laptop Bekas Khusus Sivitas Politeknik Negeri Padang.
