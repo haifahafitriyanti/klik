@@ -6,6 +6,7 @@ use App\Http\Controllers\Auth\VerificationStatusController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\MidtransWebhookController;
+use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\RentalCheckoutController;
 use App\Http\Controllers\SellerDashboardController;
 use Illuminate\Support\Facades\Route;
@@ -31,6 +32,10 @@ Route::middleware(['auth', 'approved'])->group(function () {
 });
 
 Route::middleware(['auth'])->group(function () {
+    Route::get('notifikasi', [NotificationController::class, 'index'])->name('notifications.index');
+    Route::post('notifikasi/{notification}/baca', [NotificationController::class, 'markAsRead'])->name('notifications.markAsRead')->whereNumber('notification');
+    Route::post('notifikasi/baca-semua', [NotificationController::class, 'markAllAsRead'])->name('notifications.markAllAsRead');
+
     Route::get('verifikasi/status', [VerificationStatusController::class, 'show'])->name('verification.status');
     Route::post('verifikasi/ktm', [VerificationStatusController::class, 'uploadKtm'])->name('verification.ktm.upload');
 });

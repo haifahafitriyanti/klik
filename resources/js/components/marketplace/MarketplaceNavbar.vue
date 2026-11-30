@@ -14,8 +14,14 @@ interface AuthUser {
     is_suspended?: boolean;
 }
 
-const page = usePage<{ auth: { user: AuthUser | null } }>();
+const page = usePage<{
+    auth: {
+        user: AuthUser | null;
+        unread_notifications_count?: number;
+    };
+}>();
 const user = computed(() => page.props.auth?.user ?? null);
+const unreadCount = computed(() => page.props.auth?.unread_notifications_count ?? 0);
 
 const isMobileMenuOpen = ref(false);
 
@@ -73,6 +79,24 @@ const handleSewaLapakClick = (e: MouseEvent) => {
 
             <!-- Desktop Auth Action Controls -->
             <div class="hidden md:flex items-center gap-3">
+                <!-- Notification Bell Button (PRD FR-70) -->
+                <Link
+                    v-if="user"
+                    href="/notifikasi"
+                    class="relative flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/80 transition hover:border-[#00EFA5]/40 hover:text-white"
+                    title="Notifikasi"
+                >
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+                    </svg>
+                    <span
+                        v-if="unreadCount > 0"
+                        class="absolute -top-1 -right-1 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-black text-white shadow-[0_0_8px_rgba(244,63,94,0.7)] animate-pulse"
+                    >
+                        {{ unreadCount > 99 ? '99+' : unreadCount }}
+                    </span>
+                </Link>
+
                 <!-- Condition A: Guest -->
                 <template v-if="!user">
                     <Link
@@ -222,6 +246,24 @@ const handleSewaLapakClick = (e: MouseEvent) => {
             </nav>
 
             <div class="mt-4 border-t border-white/10 pt-4 flex flex-col gap-2">
+                <!-- Mobile Notification Link -->
+                <Link v-if="user" href="/notifikasi" class="w-full mb-1" @click="closeMobileMenu">
+                    <div class="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-xs font-semibold text-white/90 hover:text-[#00EFA5]">
+                        <span class="flex items-center gap-2">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#00EFA5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+                            </svg>
+                            Notifikasi Saya
+                        </span>
+                        <span
+                            v-if="unreadCount > 0"
+                            class="rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-bold text-white"
+                        >
+                            {{ unreadCount }} baru
+                        </span>
+                    </div>
+                </Link>
+
                 <template v-if="!user">
                     <Link :href="login()" class="w-full" @click="closeMobileMenu">
                         <button class="w-full rounded-full border border-white/20 bg-white/5 py-2.5 text-sm font-semibold text-white transition hover:text-[#00EFA5]">
