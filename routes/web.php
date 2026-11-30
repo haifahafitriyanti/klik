@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\AdminManagementController;
 use App\Http\Controllers\Admin\VerificationController;
 use App\Http\Controllers\Auth\VerificationStatusController;
 use App\Http\Controllers\CatalogController;
@@ -39,6 +40,23 @@ Route::prefix('admin')->middleware(['auth', 'admin'])->group(function () {
     Route::get('verifikasi/{user}/ktm', [VerificationController::class, 'ktm'])->name('admin.verifikasi.ktm');
     Route::post('verifikasi/{user}/setujui', [VerificationController::class, 'approve'])->name('admin.verifikasi.approve');
     Route::post('verifikasi/{user}/tolak', [VerificationController::class, 'reject'])->name('admin.verifikasi.reject');
+
+    // FR-64: Daftar Transaksi & Review
+    Route::get('transaksi', [AdminManagementController::class, 'transactions'])->name('admin.transactions.index');
+
+    // FR-63: Kelola Paket Sewa
+    Route::get('paket', [AdminManagementController::class, 'plans'])->name('admin.plans.index');
+    Route::put('paket/{plan}', [AdminManagementController::class, 'updatePlan'])->name('admin.plans.update');
+
+    // FR-65: Kategori & Merek
+    Route::get('kategori-merek', [AdminManagementController::class, 'categoriesAndBrands'])->name('admin.categories_brands.index');
+    Route::post('kategori', [AdminManagementController::class, 'storeCategory'])->name('admin.categories.store');
+    Route::put('kategori/{category}', [AdminManagementController::class, 'updateCategory'])->name('admin.categories.update');
+    Route::delete('kategori/{category}', [AdminManagementController::class, 'destroyCategory'])->name('admin.categories.destroy');
+
+    Route::post('merek', [AdminManagementController::class, 'storeBrand'])->name('admin.brands.store');
+    Route::put('merek/{brand}', [AdminManagementController::class, 'updateBrand'])->name('admin.brands.update');
+    Route::delete('merek/{brand}', [AdminManagementController::class, 'destroyBrand'])->name('admin.brands.destroy');
 });
 
 require __DIR__.'/settings.php';

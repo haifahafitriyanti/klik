@@ -55,6 +55,8 @@ class MidtransSnapPaymentTest extends TestCase
     public function test_transaction_page_provides_snap_parameters_and_never_exposes_server_key(): void
     {
         $mockMidtrans = Mockery::mock(MidtransService::class);
+        $mockMidtrans->shouldReceive('getTransactionStatus')
+            ->andReturnNull();
         $mockMidtrans->shouldReceive('createSnapToken')
             ->once()
             ->andReturn('dummy-snap-token-12345');

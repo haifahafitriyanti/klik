@@ -137,18 +137,27 @@ class RentalCheckoutController extends Controller
 
         $snapToken = null;
 
-        // Generate Snap Token jika transaksi masih berstatus pending
+        // Cek rekonsiliasi gateway & generate Snap Token jika transaksi masih berstatus pending
         if ($transaction->status === 'pending') {
-            $payload = $transaction->form_payload ?? [];
-            if (! empty($payload['snap_token'])) {
-                $snapToken = (string) $payload['snap_token'];
+            // Periksa status terkini ke gateway Midtrans (penting saat pengujian di localhost tanpa webhook publik)
+            $gatewayData = $this->midtransService->getTransactionStatus($transaction->order_id);
+            if ($gatewayData && in_array($gatewayData->transaction_status ?? '', ['settlement', 'capture'], true)) {
+                $paymentType = (string) ($gatewayData->payment_type ?? 'qris');
+                $gwStatus = (string) ($gatewayData->transaction_status ?? 'settlement');
+                $this->activationService->activate($transaction, $paymentType, $gwStatus);
+                $transaction->refresh();
             } else {
-                try {
-                    $snapToken = $this->midtransService->createSnapToken($transaction);
-                    $payload['snap_token'] = $snapToken;
-                    $transaction->update(['form_payload' => $payload]);
-                } catch (Exception $e) {
-                    Log::warning('Gagal menghasilkan Snap Token Midtrans: '.$e->getMessage());
+                $payload = $transaction->form_payload ?? [];
+                if (! empty($payload['snap_token'])) {
+                    $snapToken = (string) $payload['snap_token'];
+                } else {
+                    try {
+                        $snapToken = $this->midtransService->createSnapToken($transaction);
+                        $payload['snap_token'] = $snapToken;
+                        $transaction->update(['form_payload' => $payload]);
+                    } catch (Exception $e) {
+                        Log::warning('Gagal menghasilkan Snap Token Midtrans: '.$e->getMessage());
+                    }
                 }
             }
         }

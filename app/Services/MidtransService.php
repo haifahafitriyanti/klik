@@ -17,6 +17,12 @@ class MidtransService
         Config::$isProduction = (bool) config('midtrans.is_production', false);
         Config::$isSanitized = (bool) config('midtrans.is_sanitized', true);
         Config::$is3ds = (bool) config('midtrans.is_3ds', true);
+
+        if (! Config::$isProduction) {
+            Config::$curlOptions[CURLOPT_SSL_VERIFYPEER] = false;
+            Config::$curlOptions[CURLOPT_SSL_VERIFYHOST] = 0;
+            Config::$curlOptions[CURLOPT_HTTPHEADER] = ['X-Environment: Sandbox'];
+        }
     }
 
     /**
