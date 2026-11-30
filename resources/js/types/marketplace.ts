@@ -73,6 +73,13 @@ export interface MarketplaceSeller {
     status_verifikasi: string;
 }
 
+export interface MarketplaceContactState {
+    can_contact: boolean;
+    is_owner: boolean;
+    requires_login: boolean;
+    requires_verification: boolean;
+}
+
 export interface MarketplaceListingDetail {
     id: number;
     judul: string;

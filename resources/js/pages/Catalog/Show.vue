@@ -1,18 +1,41 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import MarketplaceFooter from '@/components/marketplace/MarketplaceFooter.vue';
 import MarketplaceNavbar from '@/components/marketplace/MarketplaceNavbar.vue';
-import type { MarketplaceListingDetail } from '@/types';
+import { dashboard, login, register } from '@/routes';
+import { contact as catalogContact } from '@/routes/catalog';
+import { status as verificationStatus } from '@/routes/verification';
+import type { MarketplaceContactState, MarketplaceListingDetail } from '@/types';
 
 interface Props {
     listing: MarketplaceListingDetail;
+    contact: MarketplaceContactState;
 }
 
 const props = defineProps<Props>();
 
 // State Galeri Foto Aktif (Index Foto)
 const activePhotoIndex = ref(0);
+const isContacting = ref(false);
+
+const handleContactWhatsApp = () => {
+    if (!props.contact.can_contact || isContacting.value) {
+        return;
+    }
+
+    isContacting.value = true;
+    router.post(
+        catalogContact.url(props.listing.id),
+        {},
+        {
+            preserveScroll: true,
+            onFinish: () => {
+                isContacting.value = false;
+            },
+        },
+    );
+};
 
 // Foto aktif yang sedang ditampilkan
 const currentPhotoUrl = computed(() => {
@@ -397,31 +420,96 @@ const sellerStatusLabel = computed(() => {
                             </div>
                         </div>
 
-                        <!-- Card Tombol Kontak Penjual (Batasan Fase 4.4 PRD) -->
-                        <div class="rounded-3xl border border-orange-500/20 bg-[#0E1522]/90 p-6 sm:p-7 backdrop-blur-xl shadow-lg">
+                        <!-- Card Tombol Kontak Penjual & COD Kampus (FR-14, FR-40, FR-41) -->
+                        <div class="rounded-3xl border border-[#00EFA5]/20 bg-[#0E1522]/90 p-6 sm:p-7 backdrop-blur-xl shadow-lg">
                             <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#F18A38]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#00EFA5]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
                                 </svg>
-                                Kontak Penjual
+                                Kontak Penjual &amp; COD
                             </h3>
 
-                            <p class="mt-2 text-xs text-[#A4AEBB] leading-relaxed">
-                                Fitur integrasi kontak WhatsApp langsung akan aktif pada tahap pengembangan berikutnya. Kontak penjual tersimpan aman di database dan dilindungi dari akses publik.
-                            </p>
+                            <!-- Status 1: Pembeli Login & Disetujui -->
+                            <template v-if="contact.can_contact">
+                                <p class="mt-2 text-xs text-[#A4AEBB] leading-relaxed">
+                                    Klik tombol di bawah untuk menghubungi penjual melalui WhatsApp dan menyepakati jadwal COD di area publik kampus PNP.
+                                </p>
 
-                            <div class="mt-4">
-                                <button
-                                    type="button"
-                                    disabled
-                                    class="w-full flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 py-3 px-4 text-xs font-semibold text-[#A4AEBB] cursor-not-allowed"
-                                >
-                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 opacity-50" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                                    </svg>
-                                    Kontak WhatsApp (Segera Hadir)
-                                </button>
-                            </div>
+                                <div class="mt-4">
+                                    <button
+                                        type="button"
+                                        :disabled="isContacting"
+                                        @click="handleContactWhatsApp"
+                                        class="w-full flex items-center justify-center gap-2.5 rounded-xl bg-[#00EFA5] py-3.5 px-4 text-sm font-bold text-[#0B101A] shadow-[0_0_20px_rgba(0,239,165,0.3)] transition hover:bg-[#00d694] hover:shadow-[0_0_25px_rgba(0,239,165,0.45)] disabled:opacity-60 disabled:cursor-wait"
+                                    >
+                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
+                                            <path d="M12.031 2c-5.516 0-9.969 4.453-9.969 9.969 0 1.766.469 3.484 1.344 5l-1.406 5.156 5.281-1.375c1.469.797 3.109 1.219 4.75 1.219 5.516 0 9.969-4.453 9.969-9.969S17.547 2 12.031 2zm5.813 14.125c-.25.703-1.438 1.344-2 1.422-.516.078-1.172.109-1.891-.125-.438-.141-1-.328-1.719-.641-3.031-1.313-5-4.375-5.156-4.578-.156-.203-1.234-1.641-1.234-3.125s.781-2.219 1.063-2.531c.281-.313.609-.391.813-.391.203 0 .406.016.578.016.188 0 .438-.078.688.516.25.609.859 2.109.938 2.266.078.156.125.344.016.547-.109.203-.156.344-.313.531-.156.188-.328.406-.469.547-.156.156-.313.328-.141.625.172.297.766 1.266 1.656 2.063 1.141 1.016 2.094 1.328 2.391 1.484.297.156.469.125.641-.078.172-.203.75-.875.953-1.172.203-.297.406-.25.672-.141.266.109 1.703.797 2 .953.297.156.484.219.563.344.078.125.078.734-.172 1.438z" />
+                                        </svg>
+                                        <span>{{ isContacting ? 'Menghubungkan ke WhatsApp...' : 'Hubungi via WhatsApp' }}</span>
+                                    </button>
+                                </div>
+
+                                <p class="mt-3 text-[11px] text-[#A4AEBB]/80 leading-relaxed">
+                                    Tip COD aman: temui penjual di area publik kampus PNP dan periksa laptop sebelum membayar.
+                                </p>
+                            </template>
+
+                            <!-- Status 2: Pengunjung Belum Login -->
+                            <template v-else-if="contact.requires_login">
+                                <p class="mt-2 text-xs text-[#A4AEBB] leading-relaxed">
+                                    Nomor WhatsApp penjual hanya tersedia bagi sivitas mahasiswa PNP yang telah masuk dan terverifikasi untuk menjaga privasi dan keamanan transaksi.
+                                </p>
+
+                                <div class="mt-4 space-y-2.5">
+                                    <Link
+                                        :href="login()"
+                                        class="w-full flex items-center justify-center gap-2 rounded-xl bg-[#00EFA5] py-3 px-4 text-xs sm:text-sm font-bold text-[#0B101A] shadow-[0_0_15px_rgba(0,239,165,0.3)] transition hover:bg-[#00d694]"
+                                    >
+                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" />
+                                        </svg>
+                                        Masuk untuk Menghubungi Penjual
+                                    </Link>
+                                    <Link
+                                        :href="register()"
+                                        class="w-full flex items-center justify-center rounded-xl border border-white/10 bg-white/5 py-2.5 px-4 text-xs font-semibold text-white/80 transition hover:border-[#00EFA5]/40 hover:text-white"
+                                    >
+                                        Belum punya akun? Daftar Mahasiswa PNP
+                                    </Link>
+                                </div>
+                            </template>
+
+                            <!-- Status 3: Login Tetapi Belum Disetujui Admin -->
+                            <template v-else-if="contact.requires_verification">
+                                <div class="mt-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-200 leading-relaxed">
+                                    Akun Anda belum berstatus disetujui. Kontak WhatsApp penjual baru terbuka setelah verifikasi KTM Anda disetujui oleh admin.
+                                </div>
+
+                                <div class="mt-4">
+                                    <Link
+                                        :href="verificationStatus()"
+                                        class="w-full flex items-center justify-center gap-2 rounded-xl border border-amber-400/40 bg-amber-500/15 py-2.5 px-4 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25"
+                                    >
+                                        Lihat Status Verifikasi
+                                    </Link>
+                                </div>
+                            </template>
+
+                            <!-- Status 4: Penjual Melihat Listing Miliknya Sendiri -->
+                            <template v-else-if="contact.is_owner">
+                                <div class="mt-3 rounded-2xl border border-white/10 bg-white/5 p-3.5 text-xs text-[#A4AEBB] leading-relaxed">
+                                    Ini adalah listing laptop milik Anda sendiri. Anda tidak dapat menghubungi atau mencatat kontak pada listing pribadi.
+                                </div>
+
+                                <div class="mt-4">
+                                    <Link
+                                        :href="dashboard()"
+                                        class="w-full flex items-center justify-center gap-2 rounded-xl border border-[#00EFA5]/40 bg-[#00EFA5]/10 py-2.5 px-4 text-xs font-bold text-[#00EFA5] transition hover:bg-[#00EFA5]/20"
+                                    >
+                                        Kelola di Dashboard Penjual
+                                    </Link>
+                                </div>
+                            </template>
                         </div>
                     </div>
                 </div>

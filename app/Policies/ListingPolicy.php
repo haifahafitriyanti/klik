@@ -4,6 +4,7 @@ namespace App\Policies;
 
 use App\Models\Listing;
 use App\Models\User;
+use Illuminate\Auth\Access\Response;
 
 class ListingPolicy
 {
@@ -51,5 +52,27 @@ class ListingPolicy
         $latestListing = $lapak->listings()->latest('id')->first();
 
         return $latestListing && $latestListing->id === $listing->id && $latestListing->status === 'terjual';
+    }
+
+    /**
+     * Tentukan apakah pengguna boleh menghubungi penjual via WhatsApp pada listing ini.
+     * PRD FR-40, T-13: Hanya akun disetujui/admin yang aktif, dan penjual dilarang
+     * mencatat inquiry pada listing miliknya sendiri.
+     */
+    public function contact(User $user, Listing $listing): Response
+    {
+        if (! $user->isAdmin() && ! $user->isApproved()) {
+            return Response::deny('Hanya akun mahasiswa yang telah disetujui yang dapat menghubungi penjual.');
+        }
+
+        if ($user->isSuspended()) {
+            return Response::deny('Akun Anda sedang ditangguhkan.');
+        }
+
+        if ($listing->lapak && (int) $listing->lapak->user_id === (int) $user->id) {
+            return Response::deny('Anda tidak dapat menghubungi listing milik Anda sendiri.');
+        }
+
+        return Response::allow();
     }
 }

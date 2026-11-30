@@ -5,12 +5,17 @@ namespace App\Http\Controllers;
 use App\Http\Requests\CatalogFilterRequest;
 use App\Models\Brand;
 use App\Models\Category;
+use App\Models\Inquiry;
 use App\Models\Listing;
 use App\Models\ListingPhoto;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class CatalogController extends Controller
 {
@@ -240,9 +245,9 @@ class CatalogController extends Controller
     }
 
     /**
-     * Tampilkan halaman detail laptop publik marketplace KLiK (Fase 4.4).
+     * Tampilkan halaman detail laptop publik marketplace KLiK (Fase 4.4 & M8-F2).
      */
-    public function show(int $listing): Response
+    public function show(Request $request, int $listing): Response
     {
         /** @var Listing $item */
         $item = Listing::query()
@@ -289,8 +294,85 @@ class CatalogController extends Controller
             'published_date' => $item->created_at?->format('d M Y'),
         ];
 
+        /** @var User|null $user */
+        $user = $request->user();
+        $isApprovedUser = $user !== null
+            && ! $user->isSuspended()
+            && ($user->isApproved() || $user->isAdmin());
+        $isOwner = $user !== null
+            && $seller !== null
+            && (int) $user->id === (int) $seller->id;
+
         return Inertia::render('Catalog/Show', [
             'listing' => $detail,
+            'contact' => [
+                'can_contact' => $isApprovedUser && ! $isOwner,
+                'is_owner' => $isOwner,
+                'requires_login' => $user === null,
+                'requires_verification' => $user !== null && ! $isApprovedUser,
+            ],
         ]);
+    }
+
+    /**
+     * Catat klik kontak WhatsApp (inquiry) dan arahkan pembeli ke wa.me penjual (FR-40, T-13, T-14).
+     */
+    public function contactWhatsApp(Request $request, int $listing): SymfonyResponse
+    {
+        /** @var Listing $item */
+        $item = Listing::query()
+            ->forPublicCatalog()
+            ->with(['lapak:id,user_id'])
+            ->findOrFail($listing);
+
+        Gate::authorize('contact', $item);
+
+        $normalizedNumber = $this->normalizeIndonesianWhatsAppNumber((string) $item->no_wa);
+        if ($normalizedNumber === '') {
+            abort(422, 'Nomor WhatsApp penjual tidak valid.');
+        }
+
+        /** @var User $buyer */
+        $buyer = $request->user();
+
+        Inquiry::create([
+            'listing_id' => $item->id,
+            'buyer_id' => $buyer->id,
+            'clicked_at' => now(),
+        ]);
+
+        $message = "Halo, saya tertarik dengan laptop \"{$item->judul}\" di KLiK PNP. Apakah masih tersedia untuk COD di kampus?";
+        $whatsappUrl = 'https://wa.me/'.$normalizedNumber.'?text='.rawurlencode($message);
+
+        return Inertia::location($whatsappUrl);
+    }
+
+    /**
+     * Normalisasi nomor WhatsApp Indonesia ke format internasional digit penuh untuk wa.me.
+     */
+    private function normalizeIndonesianWhatsAppNumber(string $phone): string
+    {
+        $digits = preg_replace('/\D+/', '', $phone) ?? '';
+        if ($digits === '') {
+            return '';
+        }
+
+        if (str_starts_with($digits, '0062')) {
+            return '62'.substr($digits, 4);
+        }
+
+        if (str_starts_with($digits, '620')) {
+            return '62'.substr($digits, 3);
+        }
+
+        if (str_starts_with($digits, '0')) {
+            return '62'.substr($digits, 1);
+        }
+
+        if (str_starts_with($digits, '8')) {
+            return '62'.$digits;
+        }
+
+        return $digits;
     }
 }

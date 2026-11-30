@@ -18,6 +18,10 @@ Route::get('katalog', [CatalogController::class, 'index'])->name('catalog.index'
 Route::get('katalog/{listing}', [CatalogController::class, 'show'])->name('catalog.show')->whereNumber('listing');
 
 Route::middleware(['auth', 'approved'])->group(function () {
+    Route::post('katalog/{listing}/kontak-wa', [CatalogController::class, 'contactWhatsApp'])
+        ->name('catalog.contact')
+        ->whereNumber('listing');
+
     Route::get('dashboard', [SellerDashboardController::class, 'index'])
         ->middleware('process_time_events')
         ->name('dashboard');
