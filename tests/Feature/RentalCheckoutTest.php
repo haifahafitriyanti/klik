@@ -1,0 +1,314 @@
+<?php
+
+use App\Models\Brand;
+use App\Models\Category;
+use App\Models\Lapak;
+use App\Models\Listing;
+use App\Models\ListingPhoto;
+use App\Models\Plan;
+use App\Models\Transaction;
+use App\Models\User;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+
+beforeEach(function () {
+    Storage::fake('local');
+
+    // Pastikan seeder paket, kategori, dan merek tersedia
+    $this->plan3Bulan = Plan::firstOrCreate(
+        ['nama' => '3 Bulan'],
+        ['is_custom' => false, 'durasi_hari' => 90, 'harga' => 40000, 'is_active' => true]
+    );
+
+    $this->planCustom = Plan::firstOrCreate(
+        ['nama' => 'Custom'],
+        ['is_custom' => true, 'durasi_hari' => null, 'harga' => null, 'harga_per_minggu' => 4000, 'is_active' => true]
+    );
+
+    $this->category = Category::firstOrCreate(
+        ['nama' => 'Laptop Standar'],
+        ['prioritas' => 5, 'kriteria' => 'Laptop harian standar']
+    );
+
+    $this->brand = Brand::firstOrCreate(
+        ['nama' => 'Lenovo']
+    );
+
+    // Pengguna yang telah diverifikasi dan disetujui
+    $this->approvedUser = User::factory()->create([
+        'nim' => '2101092001',
+        'status_verifikasi' => 'disetujui',
+        'role' => 'user',
+        'is_suspended' => false,
+    ]);
+
+    // Pengguna yang masih menunggu verifikasi
+    $this->pendingUser = User::factory()->create([
+        'nim' => '2101092002',
+        'status_verifikasi' => 'menunggu',
+        'role' => 'user',
+    ]);
+});
+
+test('tamu yang belum login tidak dapat mengakses halaman form checkout dan diarahkan ke login', function () {
+    $response = $this->get(route('rental.create'));
+
+    $response->assertRedirect(route('login'));
+});
+
+test('pengguna belum disetujui dialihkan ke halaman status verifikasi', function () {
+    $response = $this->actingAs($this->pendingUser)->get(route('rental.create'));
+
+    $response->assertRedirect(route('verification.status'));
+});
+
+test('pengguna disetujui dapat membuka halaman form checkout dengan sukses', function () {
+    $response = $this->actingAs($this->approvedUser)->get(route('rental.create'));
+
+    $response->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Rental/Checkout')
+            ->has('plans')
+            ->has('categories')
+            ->has('brands')
+        );
+});
+
+test('checkout paket 3 bulan berhasil membuat transaksi pending dengan order_id unik dan data disalin', function () {
+    $photo = UploadedFile::fake()->image('laptop1.jpg', 800, 600);
+
+    $payload = [
+        'plan_id' => $this->plan3Bulan->id,
+        'judul' => 'Lenovo ThinkPad T480 Core i5 RAM 16GB',
+        'category_id' => $this->category->id,
+        'brand_id' => $this->brand->id,
+        'model' => 'ThinkPad T480',
+        'prosesor' => 'Intel Core i5-8350U',
+        'ram_gb' => 16,
+        'penyimpanan' => '512 GB SSD',
+        'gpu_dedicated' => false,
+        'tipe_2in1' => false,
+        'berat_kg' => 1.45,
+        'kondisi' => 'Bekas - Pemakaian Wajar',
+        'harga' => 3800000,
+        'deskripsi' => 'Laptop normal siap pakai kuliah, kelengkapan charger original.',
+        'no_wa' => '081234567890',
+        'photos' => [$photo],
+        'syarat_ketentuan' => true,
+    ];
+
+    $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
+
+    // Harus dialihkan ke halaman detail transaksi
+    $transaction = Transaction::where('user_id', $this->approvedUser->id)->latest('id')->first();
+    expect($transaction)->not->toBeNull();
+
+    $response->assertRedirect(route('rental.transaction.show', ['order_id' => $transaction->order_id]));
+
+    // Validasi data transaksi tersimpan sesuai PRD FR-20, FR-23, FR-27
+    expect($transaction->status)->toBe('pending')
+        ->and($transaction->jumlah)->toBe(40000)
+        ->and($transaction->durasi_hari)->toBe(90)
+        ->and($transaction->lapak_id)->toBeNull()
+        ->and($transaction->order_id)->toStartWith('KLIK-')
+        ->and($transaction->tc_accepted_at)->not->toBeNull()
+        ->and($transaction->expires_at->isFuture())->toBeTrue()
+        ->and($transaction->form_payload['judul'])->toBe('Lenovo ThinkPad T480 Core i5 RAM 16GB')
+        ->and($transaction->form_payload['temporary_photos'])->toHaveCount(1);
+
+    // BUKTI UTAMA: Checkout TIDAK membuat lapaks, listings, atau foto permanen
+    expect(Lapak::count())->toBe(0)
+        ->and(Listing::count())->toBe(0)
+        ->and(ListingPhoto::count())->toBe(0);
+});
+
+test('checkout paket custom 4 minggu berhasil menghitung durasi 28 hari dan harga Rp16.000', function () {
+    $photo = UploadedFile::fake()->image('custom_laptop.jpg', 600, 600);
+
+    $payload = [
+        'plan_id' => $this->planCustom->id,
+        'custom_weeks' => 4,
+        'judul' => 'Laptop Asus ROG Custom 4 Minggu',
+        'category_id' => $this->category->id,
+        'brand_id' => $this->brand->id,
+        'model' => 'ROG G531',
+        'prosesor' => 'Intel Core i7-9750H',
+        'ram_gb' => 16,
+        'penyimpanan' => '1 TB SSD',
+        'gpu_dedicated' => true,
+        'tipe_2in1' => false,
+        'berat_kg' => 2.3,
+        'kondisi' => 'Bekas - Mulus',
+        'harga' => 8500000,
+        'deskripsi' => 'Laptop gaming rawatan pribadi, baterai baru ganti.',
+        'no_wa' => '082198765432',
+        'photos' => [$photo],
+        'syarat_ketentuan' => true,
+    ];
+
+    $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
+
+    $transaction = Transaction::where('user_id', $this->approvedUser->id)->latest('id')->first();
+    expect($transaction)->not->toBeNull();
+
+    $response->assertRedirect(route('rental.transaction.show', ['order_id' => $transaction->order_id]));
+
+    // Durasi: 4 minggu x 7 hari = 28 hari. Jumlah: 4 minggu x Rp4.000 = Rp16.000
+    expect($transaction->durasi_hari)->toBe(28)
+        ->and($transaction->jumlah)->toBe(16000)
+        ->and($transaction->status)->toBe('pending');
+
+    // BUKTI: Lapak dan listing tetap 0
+    expect(Lapak::count())->toBe(0)
+        ->and(Listing::count())->toBe(0);
+});
+
+test('manipulasi harga atau durasi dari klien tidak berpengaruh pada transaksi yang tersimpan di database', function () {
+    $photo = UploadedFile::fake()->image('laptop_hack.jpg', 800, 600);
+
+    // Klien mencoba mengirim 'jumlah' = 100 dan 'durasi_hari' = 999 secara nakal
+    $payload = [
+        'plan_id' => $this->plan3Bulan->id,
+        'jumlah' => 100, // Upaya manipulasi harga
+        'durasi_hari' => 999, // Upaya manipulasi durasi
+        'judul' => 'Lenovo Manipulated Price Test',
+        'category_id' => $this->category->id,
+        'brand_id' => $this->brand->id,
+        'model' => 'ThinkPad T480',
+        'prosesor' => 'Intel Core i5',
+        'ram_gb' => 8,
+        'penyimpanan' => '256 GB SSD',
+        'gpu_dedicated' => false,
+        'tipe_2in1' => false,
+        'kondisi' => 'Bekas',
+        'harga' => 3000000,
+        'deskripsi' => 'Deskripsi testing manipulasi.',
+        'no_wa' => '081234567890',
+        'photos' => [$photo],
+        'syarat_ketentuan' => true,
+    ];
+
+    $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
+
+    $transaction = Transaction::where('user_id', $this->approvedUser->id)->latest('id')->first();
+    expect($transaction)->not->toBeNull();
+
+    // Server wajib mengulang hitungan dan mengabaikan nilai klien: tetap Rp40.000 dan 90 hari!
+    expect($transaction->jumlah)->toBe(40000)
+        ->and($transaction->durasi_hari)->toBe(90);
+});
+
+test('paket custom dengan minggu bernilai 0 ditolak oleh validasi server', function () {
+    $photo = UploadedFile::fake()->image('laptop.jpg');
+
+    $payload = [
+        'plan_id' => $this->planCustom->id,
+        'custom_weeks' => 0, // Nilai tidak sah
+        'judul' => 'Laptop Testing Validasi Nol Minggu',
+        'category_id' => $this->category->id,
+        'brand_id' => $this->brand->id,
+        'model' => 'Model X',
+        'prosesor' => 'Intel i5',
+        'ram_gb' => 8,
+        'penyimpanan' => '256 GB',
+        'gpu_dedicated' => false,
+        'tipe_2in1' => false,
+        'kondisi' => 'Bekas',
+        'harga' => 2500000,
+        'deskripsi' => 'Deskripsi testing validasi nol.',
+        'no_wa' => '081234567890',
+        'photos' => [$photo],
+        'syarat_ketentuan' => true,
+    ];
+
+    $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
+
+    $response->assertSessionHasErrors('custom_weeks');
+    expect(Transaction::count())->toBe(0);
+});
+
+test('paket custom dengan minggu bernilai 53 ditolak oleh validasi server', function () {
+    $photo = UploadedFile::fake()->image('laptop.jpg');
+
+    $payload = [
+        'plan_id' => $this->planCustom->id,
+        'custom_weeks' => 53, // Nilai melebihi batas 52
+        'judul' => 'Laptop Testing Validasi 53 Minggu',
+        'category_id' => $this->category->id,
+        'brand_id' => $this->brand->id,
+        'model' => 'Model X',
+        'prosesor' => 'Intel i5',
+        'ram_gb' => 8,
+        'penyimpanan' => '256 GB',
+        'gpu_dedicated' => false,
+        'tipe_2in1' => false,
+        'kondisi' => 'Bekas',
+        'harga' => 2500000,
+        'deskripsi' => 'Deskripsi testing validasi 53.',
+        'no_wa' => '081234567890',
+        'photos' => [$photo],
+        'syarat_ketentuan' => true,
+    ];
+
+    $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
+
+    $response->assertSessionHasErrors('custom_weeks');
+    expect(Transaction::count())->toBe(0);
+});
+
+test('checkout tanpa mencentang checkbox syarat dan ketentuan ditolak', function () {
+    $photo = UploadedFile::fake()->image('laptop.jpg');
+
+    $payload = [
+        'plan_id' => $this->plan3Bulan->id,
+        'judul' => 'Laptop Testing Syarat dan Ketentuan',
+        'category_id' => $this->category->id,
+        'brand_id' => $this->brand->id,
+        'model' => 'Model X',
+        'prosesor' => 'Intel i5',
+        'ram_gb' => 8,
+        'penyimpanan' => '256 GB',
+        'gpu_dedicated' => false,
+        'tipe_2in1' => false,
+        'kondisi' => 'Bekas',
+        'harga' => 2500000,
+        'deskripsi' => 'Deskripsi testing.',
+        'no_wa' => '081234567890',
+        'photos' => [$photo],
+        'syarat_ketentuan' => false, // Tidak dicentang
+    ];
+
+    $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
+
+    $response->assertSessionHasErrors('syarat_ketentuan');
+    expect(Transaction::count())->toBe(0);
+});
+
+test('checkout dengan berkas bukan gambar atau foto melebihi 2MB ditolak validasi', function () {
+    $pdfFile = UploadedFile::fake()->create('document.pdf', 500, 'application/pdf');
+    $hugePhoto = UploadedFile::fake()->image('huge_photo.jpg')->size(2500); // 2.5 MB
+
+    $payload = [
+        'plan_id' => $this->plan3Bulan->id,
+        'judul' => 'Laptop Testing Ukuran dan Format Foto',
+        'category_id' => $this->category->id,
+        'brand_id' => $this->brand->id,
+        'model' => 'Model X',
+        'prosesor' => 'Intel i5',
+        'ram_gb' => 8,
+        'penyimpanan' => '256 GB',
+        'gpu_dedicated' => false,
+        'tipe_2in1' => false,
+        'kondisi' => 'Bekas',
+        'harga' => 2500000,
+        'deskripsi' => 'Deskripsi testing.',
+        'no_wa' => '081234567890',
+        'photos' => [$pdfFile, $hugePhoto],
+        'syarat_ketentuan' => true,
+    ];
+
+    $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
+
+    $response->assertSessionHasErrors(['photos.0', 'photos.1']);
+    expect(Transaction::count())->toBe(0);
+});

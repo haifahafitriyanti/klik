@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\VerificationController;
 use App\Http\Controllers\Auth\VerificationStatusController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\HomeController;
+use App\Http\Controllers\RentalCheckoutController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [HomeController::class, 'index'])->name('home');
@@ -12,6 +13,9 @@ Route::get('katalog/{listing}', [CatalogController::class, 'show'])->name('catal
 
 Route::middleware(['auth', 'approved'])->group(function () {
     Route::inertia('dashboard', 'Dashboard')->name('dashboard');
+    Route::get('sewa-lapak', [RentalCheckoutController::class, 'create'])->name('rental.create');
+    Route::post('sewa-lapak/checkout', [RentalCheckoutController::class, 'store'])->name('rental.checkout');
+    Route::get('sewa-lapak/transaksi/{order_id}', [RentalCheckoutController::class, 'show'])->name('rental.transaction.show');
 });
 
 Route::middleware(['auth'])->group(function () {

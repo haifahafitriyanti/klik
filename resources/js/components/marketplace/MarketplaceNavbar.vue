@@ -26,6 +26,17 @@ const toggleMobileMenu = () => {
 const closeMobileMenu = () => {
     isMobileMenuOpen.value = false;
 };
+
+const handleSewaLapakClick = (e: MouseEvent) => {
+    closeMobileMenu();
+    if (typeof window !== 'undefined' && window.location.pathname === '/') {
+        const el = document.getElementById('sewa-lapak');
+        if (el) {
+            e.preventDefault();
+            el.scrollIntoView({ behavior: 'smooth' });
+        }
+    }
+};
 </script>
 
 <template>
@@ -49,7 +60,7 @@ const closeMobileMenu = () => {
                 <a href="/#kategori" class="transition hover:text-[#00EFA5]">
                     Kategori
                 </a>
-                <a href="/#sewa-lapak" class="transition hover:text-[#00EFA5]">
+                <a href="/#sewa-lapak" class="transition hover:text-[#00EFA5]" @click="handleSewaLapakClick">
                     Sewa Lapak
                 </a>
                 <a href="/#faq" class="transition hover:text-[#00EFA5]">
@@ -190,7 +201,7 @@ const closeMobileMenu = () => {
                 <a
                     href="/#sewa-lapak"
                     class="rounded-xl px-3.5 py-2.5 hover:bg-white/5 hover:text-[#00EFA5] transition"
-                    @click="closeMobileMenu"
+                    @click="handleSewaLapakClick"
                 >
                     Sewa Lapak
                 </a>

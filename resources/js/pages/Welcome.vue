@@ -48,6 +48,32 @@ const toggleFaq = (index: number) => {
     openFaq.value = openFaq.value === index ? null : index;
 };
 
+/**
+ * Paket Custom Real-time Calculator (FR-12, FR-24)
+ * Harga = minggu x Rp4.000, durasi = minggu x 7 hari.
+ */
+const customWeeks = ref(4);
+const customRatePerWeek = 4000;
+const customTotalPrice = computed(() => customWeeks.value * customRatePerWeek);
+const customTotalDays = computed(() => customWeeks.value * 7);
+const customEndDateFormatted = computed(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + customTotalDays.value);
+    return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+});
+
+const decrementWeeks = () => {
+    if (customWeeks.value > 1) {
+        customWeeks.value--;
+    }
+};
+
+const incrementWeeks = () => {
+    if (customWeeks.value < 52) {
+        customWeeks.value++;
+    }
+};
+
 const faqs = [
     {
         q: 'Bagaimana cara membeli laptop di KLiK?',
@@ -530,10 +556,10 @@ const faqs = [
 
                                 <template v-if="!isAuthenticated">
                                     <Link
-                                        :href="register()"
+                                        href="/sewa-lapak?plan_id=1"
                                         class="mt-6 inline-flex w-full min-h-[46px] items-center justify-center rounded-xl border border-white/40 bg-black/20 text-[#6cf3bd] font-bold text-xs uppercase tracking-wider transition hover:bg-[#6cf3bd]/15 hover:border-[#6cf3bd]"
                                     >
-                                        Pelajari Sewa Lapak
+                                        Pilih Paket (Masuk)
                                     </Link>
                                 </template>
                                 <template v-else-if="isAdmin">
@@ -546,10 +572,10 @@ const faqs = [
                                 </template>
                                 <template v-else-if="isApprovedUser">
                                     <Link
-                                        :href="dashboard()"
-                                        class="mt-6 inline-flex w-full min-h-[46px] items-center justify-center rounded-xl border border-white/40 bg-black/20 text-[#6cf3bd] font-bold text-xs uppercase tracking-wider transition hover:bg-[#6cf3bd]/15 hover:border-[#6cf3bd]"
+                                        href="/sewa-lapak?plan_id=1"
+                                        class="mt-6 inline-flex w-full min-h-[46px] items-center justify-center rounded-xl bg-gradient-to-r from-[#0ff0c6] to-[#31d59c] text-[#04120e] font-black text-xs uppercase tracking-wider shadow-[0_0_20px_rgba(15,240,198,0.3)] transition hover:scale-[1.02] hover:brightness-110"
                                     >
-                                        Buka Lapak di Dashboard
+                                        Pilih Paket 90 Hari
                                     </Link>
                                 </template>
                                 <template v-else>
@@ -614,10 +640,10 @@ const faqs = [
 
                                 <template v-if="!isAuthenticated">
                                     <Link
-                                        :href="register()"
+                                        href="/sewa-lapak?plan_id=2"
                                         class="mt-6 inline-flex w-full min-h-[46px] items-center justify-center rounded-xl bg-white text-[#080808] font-bold text-xs uppercase tracking-wider shadow-lg transition hover:bg-[#6cf3bd] hover:text-[#04120e]"
                                     >
-                                        Pelajari Sewa Lapak
+                                        Pilih Paket (Masuk)
                                     </Link>
                                 </template>
                                 <template v-else-if="isAdmin">
@@ -630,10 +656,10 @@ const faqs = [
                                 </template>
                                 <template v-else-if="isApprovedUser">
                                     <Link
-                                        :href="dashboard()"
-                                        class="mt-6 inline-flex w-full min-h-[46px] items-center justify-center rounded-xl bg-white text-[#080808] font-bold text-xs uppercase tracking-wider shadow-lg transition hover:bg-[#6cf3bd] hover:text-[#04120e]"
+                                        href="/sewa-lapak?plan_id=2"
+                                        class="mt-6 inline-flex w-full min-h-[46px] items-center justify-center rounded-xl bg-white text-[#080808] font-black text-xs uppercase tracking-wider shadow-lg transition hover:bg-[#6cf3bd] hover:text-[#04120e] hover:scale-[1.02]"
                                     >
-                                        Buka Lapak di Dashboard
+                                        Pilih Paket 150 Hari
                                     </Link>
                                 </template>
                                 <template v-else>
@@ -664,11 +690,7 @@ const faqs = [
                                 <ul class="mt-7 space-y-3 text-xs sm:text-sm text-[#f0e9e1]">
                                     <li class="flex items-start gap-2.5">
                                         <span class="text-[#6cf3bd] font-bold shrink-0">✓</span>
-                                        <span>Pilih durasi sesuai kebutuhan</span>
-                                    </li>
-                                    <li class="flex items-start gap-2.5">
-                                        <span class="text-[#6cf3bd] font-bold shrink-0">✓</span>
-                                        <span>Minimal 1 minggu, maksimal 52 minggu</span>
+                                        <span>Pilih durasi fleksibel 1 sampai 52 minggu</span>
                                     </li>
                                     <li class="flex items-start gap-2.5">
                                         <span class="text-[#6cf3bd] font-bold shrink-0">✓</span>
@@ -676,27 +698,71 @@ const faqs = [
                                     </li>
                                     <li class="flex items-start gap-2.5">
                                         <span class="text-[#6cf3bd] font-bold shrink-0">✓</span>
-                                        <span>Total harga dihitung per jumlah minggu</span>
+                                        <span>Rp4.000 per minggu (dihitung otomatis)</span>
+                                    </li>
+                                    <li class="flex items-start gap-2.5">
+                                        <span class="text-[#6cf3bd] font-bold shrink-0">✓</span>
+                                        <span>Pembeli hubungi via WhatsApp</span>
                                     </li>
                                 </ul>
+
+                                <!-- Interactive Week Selector (FR-12, FR-24) -->
+                                <div class="mt-6 rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-sm">
+                                    <div class="flex items-center justify-between text-xs text-[#d3cbc0]">
+                                        <span class="font-medium">Durasi yang Dipilih:</span>
+                                        <span class="font-extrabold text-[#6cf3bd]">{{ customWeeks }} Minggu ({{ customTotalDays }} Hari)</span>
+                                    </div>
+                                    <div class="mt-3 flex items-center gap-3">
+                                        <button
+                                            type="button"
+                                            @click="decrementWeeks"
+                                            :disabled="customWeeks <= 1"
+                                            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/20 bg-black/50 text-base font-bold text-white transition hover:border-[#6cf3bd] hover:text-[#6cf3bd] disabled:opacity-30 disabled:cursor-not-allowed"
+                                            aria-label="Kurangi minggu"
+                                        >
+                                            −
+                                        </button>
+                                        <input
+                                            type="range"
+                                            v-model.number="customWeeks"
+                                            min="1"
+                                            max="52"
+                                            class="h-2 w-full cursor-pointer appearance-none rounded-lg bg-white/20 accent-[#00EFA5]"
+                                        />
+                                        <button
+                                            type="button"
+                                            @click="incrementWeeks"
+                                            :disabled="customWeeks >= 52"
+                                            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/20 bg-black/50 text-base font-bold text-white transition hover:border-[#6cf3bd] hover:text-[#6cf3bd] disabled:opacity-30 disabled:cursor-not-allowed"
+                                            aria-label="Tambah minggu"
+                                        >
+                                            +
+                                        </button>
+                                    </div>
+                                    <div class="mt-2 flex items-center justify-between text-[11px] text-[#A4AEBB]">
+                                        <span>1 Minggu</span>
+                                        <span>Selesai: <strong class="text-white">{{ customEndDateFormatted }}</strong></span>
+                                        <span>52 Minggu</span>
+                                    </div>
+                                </div>
                             </div>
 
-                            <div class="mt-10 pt-6 border-t border-white/5">
+                            <div class="mt-8 pt-6 border-t border-white/5">
                                 <div>
                                     <div class="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
-                                        Rp4.000
+                                        Rp{{ customTotalPrice.toLocaleString('id-ID') }}
                                     </div>
                                     <div class="mt-1 text-xs text-[#ccc5b9]">
-                                        / minggu • Fleksibel 1 sampai 52 minggu
+                                        Total untuk {{ customWeeks }} minggu ({{ customTotalDays }} hari sewa)
                                     </div>
                                 </div>
 
                                 <template v-if="!isAuthenticated">
                                     <Link
-                                        :href="register()"
+                                        :href="`/sewa-lapak?plan_id=3&minggu=${customWeeks}`"
                                         class="mt-6 inline-flex w-full min-h-[46px] items-center justify-center rounded-xl border border-white/40 bg-black/20 text-[#6cf3bd] font-bold text-xs uppercase tracking-wider transition hover:bg-[#6cf3bd]/15 hover:border-[#6cf3bd]"
                                     >
-                                        Pelajari Sewa Lapak
+                                        Pilih Paket (Masuk)
                                     </Link>
                                 </template>
                                 <template v-else-if="isAdmin">
@@ -709,10 +775,10 @@ const faqs = [
                                 </template>
                                 <template v-else-if="isApprovedUser">
                                     <Link
-                                        :href="dashboard()"
-                                        class="mt-6 inline-flex w-full min-h-[46px] items-center justify-center rounded-xl border border-white/40 bg-black/20 text-[#6cf3bd] font-bold text-xs uppercase tracking-wider transition hover:bg-[#6cf3bd]/15 hover:border-[#6cf3bd]"
+                                        :href="`/sewa-lapak?plan_id=3&minggu=${customWeeks}`"
+                                        class="mt-6 inline-flex w-full min-h-[46px] items-center justify-center rounded-xl bg-gradient-to-r from-[#0ff0c6] to-[#31d59c] text-[#04120e] font-black text-xs uppercase tracking-wider shadow-[0_0_20px_rgba(15,240,198,0.3)] transition hover:scale-[1.02] hover:brightness-110"
                                     >
-                                        Buka Lapak di Dashboard
+                                        Pilih Paket Custom
                                     </Link>
                                 </template>
                                 <template v-else>
@@ -725,7 +791,7 @@ const faqs = [
                                 </template>
 
                                 <p class="mt-2.5 text-[11px] text-[#d3cbc0] text-center">
-                                    Dihitung saat aktivasi lapak
+                                    Rp4.000 / minggu • Bebas tentukan durasi
                                 </p>
                             </div>
                         </div>
