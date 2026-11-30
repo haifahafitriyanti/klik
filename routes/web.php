@@ -16,6 +16,7 @@ Route::middleware(['auth', 'approved'])->group(function () {
     Route::get('sewa-lapak', [RentalCheckoutController::class, 'create'])->name('rental.create');
     Route::post('sewa-lapak/checkout', [RentalCheckoutController::class, 'store'])->name('rental.checkout');
     Route::get('sewa-lapak/transaksi/{order_id}', [RentalCheckoutController::class, 'show'])->name('rental.transaction.show');
+    Route::post('sewa-lapak/transaksi/{order_id}/simulasi-bayar', [RentalCheckoutController::class, 'simulatePayment'])->name('rental.transaction.simulate');
 });
 
 Route::middleware(['auth'])->group(function () {

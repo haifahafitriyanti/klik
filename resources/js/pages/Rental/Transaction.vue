@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue';
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import MarketplaceNavbar from '@/components/marketplace/MarketplaceNavbar.vue';
 import MarketplaceFooter from '@/components/marketplace/MarketplaceFooter.vue';
 
@@ -34,9 +34,33 @@ interface TransactionData {
 
 interface Props {
     transaction: TransactionData;
+    snapToken?: string | null;
+    snapJsUrl?: string;
+    clientKey?: string;
+    paymentMode?: 'midtrans' | 'simulasi';
+    isProduction?: boolean;
 }
 
-const props = defineProps<Props>();
+const props = withDefaults(defineProps<Props>(), {
+    snapToken: null,
+    snapJsUrl: 'https://app.sandbox.midtrans.com/snap/snap.js',
+    clientKey: '',
+    paymentMode: 'midtrans',
+    isProduction: false,
+});
+
+// UI alert / notification state from Snap Callbacks (PRD 10.1 & FR-20: Client callbacks DO NOT alter database status)
+const clientNotice = ref<{
+    type: 'success' | 'pending' | 'warning' | 'error' | null;
+    message: string;
+}>({
+    type: null,
+    message: '',
+});
+
+const isCheckingStatus = ref(false);
+const isSimulatingPayment = ref(false);
+const isSnapLoading = ref(false);
 
 // Countdown Timer logic
 const timeLeft = ref('');
@@ -60,14 +84,135 @@ const updateCountdown = () => {
     timeLeft.value = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 };
 
+// Snap.js dynamic loader
+const loadSnapScript = () => {
+    if (typeof window !== 'undefined' && (window as unknown as { snap?: unknown }).snap) {
+        return;
+    }
+
+    const existingScript = document.getElementById('midtrans-snap-script');
+    if (!existingScript) {
+        const script = document.createElement('script');
+        script.id = 'midtrans-snap-script';
+        script.src = props.snapJsUrl;
+        if (props.clientKey) {
+            script.setAttribute('data-client-key', props.clientKey);
+        }
+        script.async = true;
+        document.body.appendChild(script);
+    }
+};
+
 onMounted(() => {
     updateCountdown();
     timer = window.setInterval(updateCountdown, 1000);
+    loadSnapScript();
 });
 
 onUnmounted(() => {
     if (timer) clearInterval(timer);
 });
+
+// Pay with Midtrans Snap
+const payWithSnap = () => {
+    if (!props.snapToken) {
+        clientNotice.value = {
+            type: 'error',
+            message: 'Snap Token belum tersedia. Silakan muat ulang halaman atau hubungi administrator.',
+        };
+        return;
+    }
+
+    const snap = (window as unknown as { snap?: { pay: (token: string, callbacks: Record<string, unknown>) => void } }).snap;
+    if (!snap) {
+        clientNotice.value = {
+            type: 'error',
+            message: 'Payment gateway Snap.js sedang dimuat. Harap tunggu beberapa detik lalu coba lagi.',
+        };
+        return;
+    }
+
+    isSnapLoading.value = true;
+
+    snap.pay(props.snapToken, {
+        onSuccess: (result: unknown) => {
+            isSnapLoading.value = false;
+            // PRD 10.1: Callback browser HANYA mengubah tampilan, tidak mengubah status di database langsung
+            clientNotice.value = {
+                type: 'success',
+                message: 'Pembayaran berhasil dikonfirmasi di layar. Sistem sedang memproses aktivasi lapak melalui webhook...',
+            };
+            // Reload prop data from server to read confirmed status from DB
+            checkStatus();
+        },
+        onPending: (result: unknown) => {
+            isSnapLoading.value = false;
+            clientNotice.value = {
+                type: 'pending',
+                message: 'Transaksi menunggu penyelesaian pembayaran. Silakan selesaikan pembayaran pada e-wallet atau QRIS Anda.',
+            };
+            checkStatus();
+        },
+        onError: (result: unknown) => {
+            isSnapLoading.value = false;
+            clientNotice.value = {
+                type: 'error',
+                message: 'Terjadi kendala pada proses pembayaran. Silakan coba kembali atau gunakan metode pembayaran lain.',
+            };
+        },
+        onClose: () => {
+            isSnapLoading.value = false;
+            // FR-20: onClose = batalkan alur checkout di UI saja tanpa merusak data
+            clientNotice.value = {
+                type: 'warning',
+                message: 'Jendela pembayaran ditutup sebelum transaksi diselesaikan.',
+            };
+        },
+    });
+};
+
+// Check latest status from server
+const checkStatus = () => {
+    isCheckingStatus.value = true;
+    router.reload({
+        only: ['transaction'],
+        onFinish: () => {
+            isCheckingStatus.value = false;
+        },
+    });
+};
+
+// FR-28 Demo Simulasi Pembayaran
+const handleSimulationPayment = () => {
+    if (props.isProduction) return;
+
+    if (!confirm('Simulasikan pembayaran sukses untuk order ini? (FR-28 Demo Backup)')) {
+        return;
+    }
+
+    isSimulatingPayment.value = true;
+    router.post(
+        `/sewa-lapak/transaksi/${props.transaction.order_id}/simulasi-bayar`,
+        {},
+        {
+            onSuccess: () => {
+                clientNotice.value = {
+                    type: 'success',
+                    message: 'Simulasi pembayaran sukses! Status transaksi kini telah diperbarui menjadi PAID.',
+                };
+            },
+            onError: (err) => {
+                clientNotice.value = {
+                    type: 'error',
+                    message: Object.values(err)[0] as string || 'Gagal menjalankan simulasi pembayaran.',
+                };
+            },
+            onFinish: () => {
+                isSimulatingPayment.value = false;
+            },
+        }
+    );
+};
 
 // Copy Order ID
 const isCopied = ref(false);
@@ -82,6 +227,9 @@ const copyOrderId = async () => {
         // Fallback
     }
 };
+
+const isPaid = computed(() => props.transaction.status === 'paid');
+const isPending = computed(() => props.transaction.status === 'pending');
 </script>
 
 <template>
@@ -95,25 +243,69 @@ const copyOrderId = async () => {
                 <!-- Status Header Card -->
                 <div class="rounded-3xl border border-white/10 bg-[#0E1522]/90 p-8 sm:p-10 backdrop-blur-md shadow-2xl text-center">
                     <!-- Status Icon -->
-                    <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-400 border border-amber-500/30 mb-6">
+                    <div
+                        v-if="isPaid"
+                        class="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[#00EFA5]/15 text-[#00EFA5] border border-[#00EFA5]/30 mb-6"
+                    >
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" />
+                        </svg>
+                    </div>
+                    <div
+                        v-else
+                        class="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-400 border border-amber-500/30 mb-6"
+                    >
                         <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 animate-pulse" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                         </svg>
                     </div>
 
-                    <span class="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-4 py-1 text-xs font-bold text-amber-300">
+                    <span
+                        v-if="isPaid"
+                        class="inline-flex items-center gap-1.5 rounded-full border border-[#00EFA5]/30 bg-[#00EFA5]/10 px-4 py-1 text-xs font-bold text-[#00EFA5]"
+                    >
+                        Pembayaran Berhasil (PAID)
+                    </span>
+                    <span
+                        v-else
+                        class="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-4 py-1 text-xs font-bold text-amber-300"
+                    >
                         Menunggu Pembayaran (Pending)
                     </span>
 
                     <h1 class="mt-4 text-2xl sm:text-3xl font-black text-white tracking-tight">
-                        Selesaikan Pembayaran Sewa Lapak
+                        {{ isPaid ? 'Pembayaran Sewa Lapak Terverifikasi!' : 'Selesaikan Pembayaran Sewa Lapak' }}
                     </h1>
                     <p class="mt-2 text-xs sm:text-sm text-[#A4AEBB] max-w-md mx-auto">
-                        Selesaikan pembayaran sebelum batas waktu berakhir untuk mengaktifkan lapak dan menerbitkan listing laptop kamu.
+                        {{ isPaid
+                            ? 'Lapak digital Anda telah aktif dan listing laptop Anda siap ditinjau/ditayangkan di katalog publik KLiK.'
+                            : 'Pilih metode pembayaran QRIS atau E-Wallet (GoPay / ShopeePay) untuk menyelesaikan sewa lapak Anda.'
+                        }}
                     </p>
 
-                    <!-- Countdown Box -->
-                    <div class="mt-6 inline-flex flex-col items-center justify-center rounded-2xl border border-amber-500/30 bg-black/40 px-8 py-4">
+                    <!-- Feedback Alert from Snap Callbacks / Simulation -->
+                    <div
+                        v-if="clientNotice.type"
+                        class="mt-6 rounded-2xl p-4 text-xs font-medium text-left border flex items-start gap-3 transition"
+                        :class="{
+                            'bg-[#00EFA5]/10 border-[#00EFA5]/30 text-[#00EFA5]': clientNotice.type === 'success',
+                            'bg-amber-500/10 border-amber-500/30 text-amber-300': clientNotice.type === 'pending' || clientNotice.type === 'warning',
+                            'bg-red-500/10 border-red-500/30 text-red-300': clientNotice.type === 'error'
+                        }"
+                    >
+                        <svg class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        <div class="grow leading-relaxed">
+                            {{ clientNotice.message }}
+                        </div>
+                    </div>
+
+                    <!-- Countdown Box (Only shown if pending) -->
+                    <div
+                        v-if="isPending"
+                        class="mt-6 inline-flex flex-col items-center justify-center rounded-2xl border border-amber-500/30 bg-black/40 px-8 py-4"
+                    >
                         <span class="text-[11px] font-semibold uppercase tracking-wider text-[#A4AEBB]">
                             Sisa Waktu Pembayaran
                         </span>
@@ -149,8 +341,58 @@ const copyOrderId = async () => {
                         </div>
                     </div>
 
+                    <!-- Action: Pay with Snap or Check Status -->
+                    <div v-if="isPending" class="mt-8 space-y-4">
+                        <button
+                            type="button"
+                            @click="payWithSnap"
+                            :disabled="isExpired || isSnapLoading"
+                            class="w-full flex items-center justify-center gap-2 rounded-2xl bg-[#00EFA5] px-8 py-4 text-sm font-extrabold text-[#0B101A] shadow-[0_0_25px_rgba(0,239,165,0.4)] hover:bg-[#00d694] transition disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+                            </svg>
+                            <span>{{ isSnapLoading ? 'Membuka Midtrans Snap...' : 'Bayar Sekarang (QRIS & E-Wallet)' }}</span>
+                        </button>
+
+                        <div class="flex items-center justify-center gap-4">
+                            <button
+                                type="button"
+                                @click="checkStatus"
+                                :disabled="isCheckingStatus"
+                                class="inline-flex items-center gap-1.5 text-xs text-[#A4AEBB] hover:text-white transition disabled:opacity-50"
+                            >
+                                <svg class="h-4 w-4" :class="{ 'animate-spin': isCheckingStatus }" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                                </svg>
+                                <span>{{ isCheckingStatus ? 'Memperbarui status...' : 'Cek Status Pembayaran Terkini' }}</span>
+                            </button>
+                        </div>
+
+                        <!-- FR-28 Simulation Demo Button (Only if paymentMode === 'simulasi' & not production) -->
+                        <div
+                            v-if="paymentMode === 'simulasi' && !isProduction"
+                            class="mt-6 rounded-2xl border border-dashed border-amber-500/40 bg-amber-500/5 p-4 text-center"
+                        >
+                            <span class="text-xs font-semibold text-amber-300 block mb-2">
+                                Mode Cadangan Demo (PRD FR-28)
+                            </span>
+                            <p class="text-[11px] text-[#A4AEBB] mb-3">
+                                Gunakan tombol simulasi berikut untuk memverifikasi pembayaran tanpa gateway eksternal Midtrans.
+                            </p>
+                            <button
+                                type="button"
+                                @click="handleSimulationPayment"
+                                :disabled="isSimulatingPayment"
+                                class="rounded-xl border border-amber-500/40 bg-amber-500/20 px-4 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/30 transition disabled:opacity-50"
+                            >
+                                {{ isSimulatingPayment ? 'Memproses Aktivasi...' : 'Simulasikan Pembayaran Berhasil' }}
+                            </button>
+                        </div>
+                    </div>
+
                     <!-- Ringkasan Paket & Listing -->
-                    <div class="mt-6 rounded-2xl border border-white/10 bg-black/30 p-6 text-left space-y-4">
+                    <div class="mt-8 rounded-2xl border border-white/10 bg-black/30 p-6 text-left space-y-4">
                         <div class="flex justify-between items-center border-b border-white/5 pb-3">
                             <span class="text-xs text-[#A4AEBB]">Paket Sewa:</span>
                             <span class="text-sm font-bold text-white">

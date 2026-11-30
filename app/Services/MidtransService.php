@@ -1,0 +1,95 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Transaction;
+use Exception;
+use Midtrans\Config;
+use Midtrans\Snap;
+
+class MidtransService
+{
+    public function __construct()
+    {
+        Config::$serverKey = (string) config('midtrans.server_key');
+        Config::$clientKey = (string) config('midtrans.client_key');
+        Config::$isProduction = (bool) config('midtrans.is_production', false);
+        Config::$isSanitized = (bool) config('midtrans.is_sanitized', true);
+        Config::$is3ds = (bool) config('midtrans.is_3ds', true);
+    }
+
+    /**
+     * Susun payload parameter Snap sesuai dokumentasi resmi Midtrans.
+     * Metode pembayaran dibatasi ke QRIS dan e-wallet sesuai PRD FR-26.
+     *
+     * @return array<string, mixed>
+     */
+    public function buildSnapPayload(Transaction $transaction): array
+    {
+        $planNama = $transaction->plan->nama ?? 'Sewa Lapak';
+        $userName = $transaction->user->name ?? 'Mahasiswa PNP';
+        $userEmail = $transaction->user->email ?? 'mahasiswa@klik.test';
+        $userPhone = (string) ($transaction->form_payload['no_wa'] ?? '');
+
+        return [
+            'transaction_details' => [
+                'order_id' => $transaction->order_id,
+                'gross_amount' => (int) $transaction->jumlah,
+            ],
+            // Parameter resmi Midtrans Snap untuk membatasi metode ke QRIS & e-wallet (FR-26)
+            'enabled_payments' => [
+                'qris',
+                'gopay',
+                'shopeepay',
+            ],
+            'customer_details' => [
+                'first_name' => $userName,
+                'email' => $userEmail,
+                'phone' => $userPhone,
+            ],
+            'item_details' => [
+                [
+                    'id' => 'PLAN-'.$transaction->plan_id,
+                    'price' => (int) $transaction->jumlah,
+                    'quantity' => 1,
+                    'name' => 'Sewa Lapak '.$planNama,
+                ],
+            ],
+            'expiry' => [
+                'start_time' => now()->format('Y-m-d H:i:s O'),
+                'unit' => 'minute',
+                'duration' => config('klik.transaction_expiry_minutes', 30),
+            ],
+        ];
+    }
+
+    /**
+     * Minta Snap Token ke gateway Midtrans Sandbox.
+     *
+     * @throws Exception
+     */
+    public function createSnapToken(Transaction $transaction): string
+    {
+        $payload = $this->buildSnapPayload($transaction);
+
+        return Snap::getSnapToken($payload);
+    }
+
+    /**
+     * Dapatkan URL script snap.js sesuai environment (Sandbox vs Production).
+     */
+    public function getSnapJsUrl(): string
+    {
+        return config('midtrans.is_production')
+            ? 'https://app.midtrans.com/snap/snap.js'
+            : 'https://app.sandbox.midtrans.com/snap/snap.js';
+    }
+
+    /**
+     * Dapatkan Client Key publik untuk dimuat pada frontend Snap JS.
+     */
+    public function getClientKey(): string
+    {
+        return (string) config('midtrans.client_key');
+    }
+}

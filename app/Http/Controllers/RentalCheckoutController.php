@@ -7,10 +7,14 @@ use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Plan;
 use App\Models\Transaction;
+use App\Services\MidtransService;
+use App\Services\PaymentActivationService;
 use App\Services\PlanPricingService;
+use Exception;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -18,7 +22,9 @@ use Inertia\Response;
 class RentalCheckoutController extends Controller
 {
     public function __construct(
-        protected PlanPricingService $pricingService
+        protected PlanPricingService $pricingService,
+        protected MidtransService $midtransService,
+        protected PaymentActivationService $activationService
     ) {}
 
     /**
@@ -117,16 +123,35 @@ class RentalCheckoutController extends Controller
     }
 
     /**
-     * Tampilkan detail transaksi pembayaran yang sedang pending (FR-20).
+     * Tampilkan detail transaksi pembayaran yang sedang pending (FR-20, FR-21, FR-28).
+     * Server key tidak pernah diteruskan ke props Inertia; hanya client key dan snap token publik.
      */
     public function show(Request $request, string $order_id): Response
     {
         $user = $request->user();
 
-        $transaction = Transaction::with(['plan'])
+        $transaction = Transaction::with(['plan', 'user'])
             ->where('order_id', $order_id)
             ->where('user_id', $user->id)
             ->firstOrFail();
+
+        $snapToken = null;
+
+        // Generate Snap Token jika transaksi masih berstatus pending
+        if ($transaction->status === 'pending') {
+            $payload = $transaction->form_payload ?? [];
+            if (! empty($payload['snap_token'])) {
+                $snapToken = (string) $payload['snap_token'];
+            } else {
+                try {
+                    $snapToken = $this->midtransService->createSnapToken($transaction);
+                    $payload['snap_token'] = $snapToken;
+                    $transaction->update(['form_payload' => $payload]);
+                } catch (Exception $e) {
+                    Log::warning('Gagal menghasilkan Snap Token Midtrans: '.$e->getMessage());
+                }
+            }
+        }
 
         return Inertia::render('Rental/Transaction', [
             'transaction' => [
@@ -139,6 +164,8 @@ class RentalCheckoutController extends Controller
                 'expires_at' => $transaction->expires_at->toIso8601String(),
                 'tc_accepted_at' => $transaction->tc_accepted_at->toIso8601String(),
                 'created_at' => $transaction->created_at?->toIso8601String(),
+                'paid_at' => $transaction->paid_at?->toIso8601String(),
+                'payment_type' => $transaction->payment_type,
                 'plan' => [
                     'id' => $transaction->plan->id,
                     'nama' => $transaction->plan->nama,
@@ -146,6 +173,41 @@ class RentalCheckoutController extends Controller
                 ],
                 'form_payload' => $transaction->form_payload,
             ],
+            // Keamanan: Hanya Client Key dan Snap Token yang dikirim ke frontend
+            'snapToken' => $snapToken,
+            'snapJsUrl' => $this->midtransService->getSnapJsUrl(),
+            'clientKey' => $this->midtransService->getClientKey(),
+            'paymentMode' => config('midtrans.payment_mode', 'midtrans'),
+            'isProduction' => app()->environment('production'),
         ]);
+    }
+
+    /**
+     * Simulasi pembayaran lokal untuk cadangan demo (FR-28).
+     * Memakai jalur aktivasi yang sama dengan webhook dan tidak aktif di environment production.
+     */
+    public function simulatePayment(Request $request, string $order_id): RedirectResponse
+    {
+        if (app()->environment('production')) {
+            abort(403, 'Mode simulasi pembayaran dinonaktifkan di environment production.');
+        }
+
+        if (config('midtrans.payment_mode') !== 'simulasi') {
+            abort(403, 'Mode pembayaran simulasi tidak aktif.');
+        }
+
+        $user = $request->user();
+
+        $transaction = Transaction::where('order_id', $order_id)
+            ->where('user_id', $user->id)
+            ->firstOrFail();
+
+        $activated = $this->activationService->activate($transaction, 'simulasi_qris', 'settlement');
+
+        if (! $activated) {
+            return redirect()->back()->with('warning', 'Transaksi sudah terkonfirmasi atau tidak dapat diaktivasi.');
+        }
+
+        return redirect()->back()->with('success', 'Simulasi pembayaran QRIS berhasil. Transaksi kini berstatus Paid.');
     }
 }
