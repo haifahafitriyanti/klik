@@ -468,3 +468,34 @@ test('transaksi existing tidak berubah ketika paket dinonaktifkan setelah pembel
     $secondResponse->assertSessionHasErrors('plan_id');
     expect(Transaction::count())->toBe(1);
 });
+
+test('FR-25: halaman checkout meneruskan paket aktif dan perubahan harga paket dari admin tanpa paket nonaktif', function () {
+    $this->plan3Bulan->update(['harga' => 35000]);
+
+    Plan::create([
+        'nama' => 'Paket Nonaktif Rekomendasi',
+        'is_custom' => false,
+        'durasi_hari' => 120,
+        'harga' => 10000,
+        'is_active' => false,
+    ]);
+
+    $response = $this->actingAs($this->approvedUser)->get(route('rental.create', [
+        'plan_id' => $this->planCustom->id,
+        'minggu' => 11,
+    ]));
+
+    $response->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Rental/Checkout')
+            ->where('selectedPlanId', $this->planCustom->id)
+            ->where('initialWeeks', 11)
+            ->where('plans', function ($plans) {
+                $collection = collect($plans);
+                $hasInactive = $collection->contains('nama', 'Paket Nonaktif Rekomendasi');
+                $plan3 = $collection->firstWhere('nama', '3 Bulan');
+
+                return ! $hasInactive && $plan3 !== null && (int) $plan3['harga'] === 35000;
+            })
+        );
+});

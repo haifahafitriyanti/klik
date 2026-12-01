@@ -72,6 +72,78 @@ class PlanPricingService
     }
 
     /**
+     * Rekomendasikan paket tetap aktif yang lebih hemat untuk pilihan paket custom (PRD FR-25, 9.3).
+     * Syarat: paket tetap aktif, durasi >= durasi custom, dan harga < harga custom.
+     * Jika beberapa paket memenuhi syarat, prioritaskan harga total terendah (tie-breaker: durasi terpanjang).
+     *
+     * @param  iterable<Plan>  $availablePlans
+     * @return array{
+     *     plan_id: int,
+     *     plan_nama: string,
+     *     durasi_hari: int,
+     *     harga: int,
+     *     hemat: int,
+     *     harga_formatted: string,
+     *     hemat_formatted: string
+     * }|null
+     */
+    public function recommendCheaperFixedPlan(Plan $customPlan, int $weeks, iterable $availablePlans): ?array
+    {
+        if (! $customPlan->is_custom) {
+            return null;
+        }
+
+        $customPricing = $this->calculate($customPlan, $weeks);
+        $customDays = $customPricing['durasi_hari'];
+        $customPrice = $customPricing['jumlah'];
+
+        $bestPlan = null;
+
+        foreach ($availablePlans as $plan) {
+            if ($plan->is_custom || ! $plan->is_active) {
+                continue;
+            }
+
+            $planDays = (int) ($plan->durasi_hari ?? 0);
+            $planPrice = (int) ($plan->harga ?? 0);
+
+            if ($planDays < $customDays || $planPrice >= $customPrice) {
+                continue;
+            }
+
+            if (! $bestPlan instanceof Plan) {
+                $bestPlan = $plan;
+
+                continue;
+            }
+
+            $bestPrice = (int) ($bestPlan->harga ?? 0);
+            $bestDays = (int) ($bestPlan->durasi_hari ?? 0);
+
+            if ($planPrice < $bestPrice || ($planPrice === $bestPrice && $planDays > $bestDays)) {
+                $bestPlan = $plan;
+            }
+        }
+
+        if (! $bestPlan instanceof Plan) {
+            return null;
+        }
+
+        $bestPrice = (int) $bestPlan->harga;
+        $savings = $customPrice - $bestPrice;
+
+        return [
+            'plan_id' => $bestPlan->id,
+            'plan_nama' => $bestPlan->nama,
+            'durasi_hari' => (int) $bestPlan->durasi_hari,
+            'harga' => $bestPrice,
+            'hemat' => $savings,
+            'harga_formatted' => 'Rp'.number_format($bestPrice, 0, ',', '.'),
+            'hemat_formatted' => 'Rp'.number_format($savings, 0, ',', '.'),
+        ];
+    }
+
+    /**
      * Hasilkan Order ID unik untuk transaksi (format sesuai mockup: KLIK-YYMMDD-XXXXX).
      */
     public function generateOrderId(): string

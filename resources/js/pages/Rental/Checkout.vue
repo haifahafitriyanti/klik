@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
+import CategoryCompatibilityNotice from '@/components/marketplace/CategoryCompatibilityNotice.vue';
 import FlashAlert from '@/components/marketplace/FlashAlert.vue';
 import MarketplaceNavbar from '@/components/marketplace/MarketplaceNavbar.vue';
 import MarketplaceFooter from '@/components/marketplace/MarketplaceFooter.vue';
@@ -12,6 +13,7 @@ interface PlanItem {
     durasi_hari: number | null;
     harga: number | null;
     harga_per_minggu: number | null;
+    is_active?: boolean;
 }
 
 interface CategoryItem {
@@ -73,11 +75,67 @@ const computedDays = computed(() => {
 
 const computedPrice = computed(() => {
     if (selectedPlan.value?.is_custom) {
-        const rate = selectedPlan.value?.harga_per_minggu || 4000;
+        const rate = selectedPlan.value?.harga_per_minggu ?? 0;
         return (form.custom_weeks || 1) * rate;
     }
     return selectedPlan.value?.harga || 0;
 });
+
+// FR-25: Rekomendasi paket tetap aktif yang lebih hemat & durasi >= paket custom
+const recommendedFixedPlan = computed(() => {
+    if (!selectedPlan.value?.is_custom) {
+        return null;
+    }
+
+    const customDays = computedDays.value;
+    const customPrice = computedPrice.value;
+
+    let best: PlanItem | null = null;
+
+    for (const plan of props.plans) {
+        if (plan.is_custom || plan.is_active === false) {
+            continue;
+        }
+
+        const planDays = plan.durasi_hari ?? 0;
+        const planPrice = plan.harga ?? 0;
+
+        if (planDays < customDays || planPrice >= customPrice) {
+            continue;
+        }
+
+        if (
+            !best ||
+            planPrice < (best.harga ?? 0) ||
+            (planPrice === (best.harga ?? 0) && planDays > (best.durasi_hari ?? 0))
+        ) {
+            best = plan;
+        }
+    }
+
+    if (!best) {
+        return null;
+    }
+
+    const bestPrice = best.harga ?? 0;
+
+    return {
+        id: best.id,
+        nama: best.nama,
+        durasi_hari: best.durasi_hari ?? 0,
+        harga: bestPrice,
+        hemat: customPrice - bestPrice,
+    };
+});
+
+const applyRecommendedPlan = () => {
+    if (!recommendedFixedPlan.value) {
+        return;
+    }
+
+    // Hanya mengubah plan_id saat pengguna menekan tombol; isian laptop & foto sementara tetap dipertahankan
+    form.plan_id = recommendedFixedPlan.value.id;
+};
 
 const computedEndDate = computed(() => {
     const d = new Date();
@@ -252,7 +310,7 @@ const submitCheckout = () => {
                                     </template>
                                     <template v-else>
                                         <div class="text-2xl font-black text-white">
-                                            Rp4.000
+                                            Rp{{ (plan.harga_per_minggu ?? 0).toLocaleString('id-ID') }}
                                         </div>
                                         <div class="text-[11px] text-[#A4AEBB] mt-0.5">
                                             Per minggu (1 s/d 52 minggu)
@@ -308,6 +366,28 @@ const submitCheckout = () => {
                                     <span>26 Minggu</span>
                                     <span>52 Minggu</span>
                                 </div>
+                            </div>
+
+                            <!-- FR-25: Banner Rekomendasi Paket Tetap Lebih Hemat -->
+                            <div
+                                v-if="recommendedFixedPlan"
+                                class="mt-5 rounded-2xl border border-[#00EFA5]/40 bg-[#0A1D16]/90 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                            >
+                                <div class="space-y-1">
+                                    <div class="flex items-center gap-2 text-xs font-extrabold text-[#00EFA5]">
+                                        <span>Rekomendasi Lebih Hemat: Paket {{ recommendedFixedPlan.nama }}</span>
+                                    </div>
+                                    <p class="text-xs text-[#D3DCE6] leading-relaxed">
+                                        Dengan memilih <strong>Paket {{ recommendedFixedPlan.nama }}</strong> ({{ recommendedFixedPlan.durasi_hari }} hari, Rp{{ recommendedFixedPlan.harga.toLocaleString('id-ID') }}), kamu mendapatkan durasi lebih panjang dan <strong>hemat Rp{{ recommendedFixedPlan.hemat.toLocaleString('id-ID') }}</strong> dibanding custom {{ form.custom_weeks }} minggu.
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    @click="applyRecommendedPlan"
+                                    class="shrink-0 rounded-xl bg-[#00EFA5] px-4 py-2.5 text-xs font-extrabold text-[#0B101A] shadow-[0_0_15px_rgba(0,239,165,0.3)] transition hover:bg-[#00d694]"
+                                >
+                                    Pilih Paket {{ recommendedFixedPlan.nama }}
+                                </button>
                             </div>
                         </div>
 
@@ -380,6 +460,12 @@ const submitCheckout = () => {
                                 <div v-if="form.errors.category_id" class="mt-1.5 text-xs text-rose-400">
                                     {{ form.errors.category_id }}
                                 </div>
+                                <CategoryCompatibilityNotice
+                                    :specs="form"
+                                    :categories="categories"
+                                    :brands="brands"
+                                    @select="(id) => (form.category_id = id)"
+                                />
                             </div>
 
                             <div>

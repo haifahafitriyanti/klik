@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted } from 'vue';
 import { Head, Link, usePage, useForm, router } from '@inertiajs/vue3';
+import CategoryCompatibilityNotice from '@/components/marketplace/CategoryCompatibilityNotice.vue';
 import FlashAlert from '@/components/marketplace/FlashAlert.vue';
 import { logout } from '@/routes';
 
@@ -56,6 +57,7 @@ interface LapakData {
 interface CategoryOption {
     id: number;
     nama: string;
+    prioritas?: number;
 }
 
 interface BrandOption {
@@ -660,6 +662,12 @@ const markAsSold = (listing: ListingData) => {
                             <select v-model="editForm.category_id" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white">
                                 <option v-for="cat in categories" :key="cat.id" :value="cat.id">{{ cat.nama }}</option>
                             </select>
+                            <CategoryCompatibilityNotice
+                                :specs="editForm"
+                                :categories="categories"
+                                :brands="brands"
+                                @select="(id) => (editForm.category_id = id)"
+                            />
                         </div>
                         <div>
                             <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Brand</label>
@@ -738,6 +746,12 @@ const markAsSold = (listing: ListingData) => {
                             <select v-model="replaceForm.category_id" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white">
                                 <option v-for="cat in categories" :key="cat.id" :value="cat.id">{{ cat.nama }}</option>
                             </select>
+                            <CategoryCompatibilityNotice
+                                :specs="replaceForm"
+                                :categories="categories"
+                                :brands="brands"
+                                @select="(id) => (replaceForm.category_id = id)"
+                            />
                         </div>
                         <div>
                             <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Brand</label>

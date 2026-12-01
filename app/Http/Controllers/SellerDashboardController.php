@@ -73,7 +73,7 @@ class SellerDashboardController extends Controller
                 ];
             });
 
-        $categories = Category::query()->orderBy('prioritas')->get(['id', 'nama']);
+        $categories = Category::query()->orderBy('prioritas')->get(['id', 'nama', 'prioritas']);
         $brands = Brand::query()->orderBy('nama')->get(['id', 'nama']);
 
         return Inertia::render('Dashboard', [
