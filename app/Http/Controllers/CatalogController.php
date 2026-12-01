@@ -206,7 +206,7 @@ class CatalogController extends Controller
                     'penyimpanan' => $listing->penyimpanan,
                     'brand_name' => $listing->brand?->nama,
                     'category_name' => $listing->category?->nama,
-                    'photo_url' => $firstPhoto ? $firstPhoto->path : null,
+                    'photo_url' => $firstPhoto?->publicUrl(),
                     'created_at' => $listing->created_at?->diffForHumans(),
                 ];
             })
@@ -264,10 +264,21 @@ class CatalogController extends Controller
 
         $seller = $item->lapak?->user;
 
-        $photos = $item->photos->map(fn (ListingPhoto $p) => [
-            'id' => $p->id,
-            'url' => $p->path,
-        ])->values()->all();
+        $photos = $item->photos
+            ->map(function (ListingPhoto $p): ?array {
+                $url = $p->publicUrl();
+                if ($url === null) {
+                    return null;
+                }
+
+                return [
+                    'id' => $p->id,
+                    'url' => $url,
+                ];
+            })
+            ->filter()
+            ->values()
+            ->all();
 
         $detail = [
             'id' => $item->id,

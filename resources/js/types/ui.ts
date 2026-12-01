@@ -7,3 +7,9 @@ export type FlashToast = {
     type: 'success' | 'info' | 'warning' | 'error';
     message: string;
 };
+
+export type FlashMessages = {
+    success: string | null;
+    error: string | null;
+    warning: string | null;
+};

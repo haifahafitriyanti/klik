@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Transaction;
 use Exception;
+use Illuminate\Support\Facades\Log;
 use Midtrans\Config;
 use Midtrans\Snap;
 use Midtrans\Transaction as MidtransTransaction;
@@ -126,6 +127,50 @@ class MidtransService
             return $status;
         } catch (Exception) {
             return null;
+        }
+    }
+
+    /**
+     * Ajukan pembatalan transaksi ke Midtrans Cancel API (FR-20).
+     * Tidak pernah mengasumsikan pembatalan berhasil bila gateway tidak mengonfirmasi.
+     *
+     * @return array{attempted: bool, cancelled: bool, gateway_status: string|null, reason: string}
+     */
+    public function cancelTransaction(string $orderId): array
+    {
+        try {
+            $statusCode = (string) MidtransTransaction::cancel($orderId);
+
+            if (in_array($statusCode, ['200', '201'], true)) {
+                return [
+                    'attempted' => true,
+                    'cancelled' => true,
+                    'gateway_status' => 'cancel',
+                    'reason' => 'cancelled',
+                ];
+            }
+
+            return [
+                'attempted' => true,
+                'cancelled' => false,
+                'gateway_status' => null,
+                'reason' => 'rejected_by_gateway',
+            ];
+        } catch (Exception $e) {
+            $message = $e->getMessage();
+            $isNotFound = (int) $e->getCode() === 404 || str_contains($message, '404');
+
+            Log::info('Pembatalan Midtrans tidak terkonfirmasi: '.$message, [
+                'order_id' => $orderId,
+                'code' => $e->getCode(),
+            ]);
+
+            return [
+                'attempted' => true,
+                'cancelled' => false,
+                'gateway_status' => null,
+                'reason' => $isNotFound ? 'not_found' : 'gateway_error',
+            ];
         }
     }
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted } from 'vue';
 import { Head, Link, usePage, useForm, router } from '@inertiajs/vue3';
+import FlashAlert from '@/components/marketplace/FlashAlert.vue';
 import { logout } from '@/routes';
 
 interface PhotoData {
@@ -411,12 +412,7 @@ const markAsSold = (listing: ListingData) => {
                 </div>
 
                 <!-- Flash Message Alerts -->
-                <div v-if="page.props.flash?.success" class="mb-6 rounded-2xl bg-[#00EFA5]/10 border border-[#00EFA5]/30 p-4 text-xs font-semibold text-[#00EFA5] flex items-center gap-2">
-                    <span>✓ {{ page.props.flash.success }}</span>
-                </div>
-                <div v-if="page.props.flash?.error" class="mb-6 rounded-2xl bg-red-500/10 border border-red-500/30 p-4 text-xs font-semibold text-red-300 flex items-center gap-2">
-                    <span>⚠ {{ page.props.flash.error }}</span>
-                </div>
+                <FlashAlert />
 
                 <!-- STATE 1: KOSONG / BELUM MENGAJUKAN PENJUALAN (FR-32) -->
                 <div

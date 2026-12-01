@@ -16,7 +16,6 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -256,10 +255,20 @@ class SellerDashboardController extends Controller
             'status' => $listing->status,
             'sold_at' => $listing->sold_at?->toISOString(),
             'created_at' => $listing->created_at?->toISOString(),
-            'photos' => $listing->photos->map(fn ($p) => [
-                'id' => $p->id,
-                'url' => Storage::disk('public')->url($p->path),
-            ]),
+            'photos' => $listing->photos
+                ->map(function (ListingPhoto $p): ?array {
+                    $url = $p->publicUrl();
+                    if ($url === null) {
+                        return null;
+                    }
+
+                    return [
+                        'id' => $p->id,
+                        'url' => $url,
+                    ];
+                })
+                ->filter()
+                ->values(),
         ];
     }
 }

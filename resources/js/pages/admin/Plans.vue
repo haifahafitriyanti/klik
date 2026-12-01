@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import { ref } from 'vue';
+import FlashAlert from '@/components/marketplace/FlashAlert.vue';
 
 interface PlanItem {
     id: number;
@@ -83,6 +84,8 @@ const handleUpdate = () => {
         <!-- Main Content -->
         <main class="grow p-8 overflow-y-auto">
             <div class="max-w-5xl mx-auto">
+                <FlashAlert />
+
                 <div class="mb-8">
                     <h1 class="text-2xl font-extrabold text-white">Kelola Paket Sewa Lapak (FR-63)</h1>
                     <p class="text-xs text-[#A7B1C0] mt-1">

@@ -265,16 +265,194 @@ class PaymentActivationService
     }
 
     /**
+     * Batalkan transaksi pending secara aman (FR-20, FR-20a, FR-20b).
+     * Request jaringan ke gateway dilakukan DI LUAR DB lock agar tidak menahan lock,
+     * lalu transisi status lokal dilakukan secara atomik dengan lockForUpdate.
+     *
+     * @return array{cancelled: bool, gateway_cancelled: bool, reason: string}
+     */
+    public function cancel(Transaction $transaction, MidtransService $midtransService): array
+    {
+        if ($transaction->status === 'paid') {
+            return [
+                'cancelled' => false,
+                'gateway_cancelled' => false,
+                'reason' => 'already_paid',
+            ];
+        }
+
+        if ($transaction->status !== 'pending') {
+            $this->cleanupTemporaryPhotos($transaction);
+
+            return [
+                'cancelled' => true,
+                'gateway_cancelled' => $transaction->gateway_status === 'cancel',
+                'reason' => 'already_final',
+            ];
+        }
+
+        // 1. Cek status & coba batalkan di gateway DI LUAR DB transaction/lock
+        $gatewayStatusFromApi = null;
+        $gatewayCancelled = false;
+
+        $gatewayData = $midtransService->getTransactionStatus($transaction->order_id);
+        if ($gatewayData !== null) {
+            $gwStatus = (string) ($gatewayData->transaction_status ?? '');
+            $fraudStatus = (string) ($gatewayData->fraud_status ?? 'accept');
+            $paymentType = (string) ($gatewayData->payment_type ?? 'qris');
+
+            // Jika ternyata sudah dibayar di gateway, aktifkan daripada membatalkan
+            if (in_array($gwStatus, ['capture', 'settlement'], true) && $fraudStatus === 'accept') {
+                $this->activate($transaction, $paymentType, $gwStatus);
+
+                return [
+                    'cancelled' => false,
+                    'gateway_cancelled' => false,
+                    'reason' => 'already_paid_on_gateway',
+                ];
+            }
+
+            if (in_array($gwStatus, ['pending', 'authorize'], true)) {
+                $cancelResult = $midtransService->cancelTransaction($transaction->order_id);
+                $gatewayCancelled = $cancelResult['cancelled'];
+                $gatewayStatusFromApi = $cancelResult['cancelled'] ? 'cancel' : $gwStatus;
+            } elseif ($gwStatus !== '') {
+                $gatewayStatusFromApi = $gwStatus;
+                $gatewayCancelled = $gwStatus === 'cancel';
+            }
+        } else {
+            // Order mungkin belum terbentuk di gateway atau terjadi gangguan jaringan
+            $cancelResult = $midtransService->cancelTransaction($transaction->order_id);
+            $gatewayCancelled = $cancelResult['cancelled'];
+            $gatewayStatusFromApi = $cancelResult['cancelled'] ? 'cancel' : null;
+        }
+
+        // 2. Transisi status lokal secara atomik dengan lockForUpdate
+        $tempPhotosToDelete = [];
+
+        $result = DB::transaction(function () use ($transaction, $gatewayStatusFromApi, $gatewayCancelled, &$tempPhotosToDelete): array {
+            /** @var Transaction|null $lockedTransaction */
+            $lockedTransaction = Transaction::where('id', $transaction->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $lockedTransaction) {
+                return [
+                    'cancelled' => false,
+                    'gateway_cancelled' => false,
+                    'reason' => 'not_found',
+                ];
+            }
+
+            // Guard race condition: webhook mungkin sudah menyelesaikan pembayaran saat gateway dipanggil
+            if ($lockedTransaction->status === 'paid') {
+                return [
+                    'cancelled' => false,
+                    'gateway_cancelled' => false,
+                    'reason' => 'already_paid',
+                ];
+            }
+
+            if ($lockedTransaction->status !== 'pending') {
+                return [
+                    'cancelled' => true,
+                    'gateway_cancelled' => $lockedTransaction->gateway_status === 'cancel',
+                    'reason' => 'already_final',
+                ];
+            }
+
+            $payload = (array) ($lockedTransaction->form_payload ?? []);
+            $tempPhotosToDelete = (array) ($payload['temporary_photos'] ?? []);
+
+            $lockedTransaction->status = 'cancel';
+            if ($gatewayStatusFromApi !== null) {
+                $lockedTransaction->gateway_status = $gatewayStatusFromApi;
+            }
+            $lockedTransaction->form_payload = null;
+            $lockedTransaction->save();
+
+            return [
+                'cancelled' => true,
+                'gateway_cancelled' => $gatewayCancelled,
+                'reason' => $gatewayCancelled ? 'cancelled' : 'cancelled_locally',
+            ];
+        });
+
+        // 3. Bersihkan foto sementara setelah status lokal final terkonfirmasi (FR-20a)
+        if ($result['cancelled'] && $tempPhotosToDelete !== []) {
+            $this->deleteTemporaryPhotoPaths($tempPhotosToDelete);
+        }
+
+        return $result;
+    }
+
+    /**
      * Bersihkan file foto sementara dari private storage jika transaksi dibatalkan atau kedaluwarsa.
      */
-    protected function cleanupTemporaryPhotos(Transaction $transaction): void
+    public function cleanupTemporaryPhotos(Transaction $transaction): void
     {
         $payload = (array) ($transaction->form_payload ?? []);
         $temporaryPhotos = (array) ($payload['temporary_photos'] ?? []);
 
-        foreach ($temporaryPhotos as $tempPath) {
-            if (is_string($tempPath) && Storage::disk('local')->exists($tempPath)) {
-                Storage::disk('local')->delete($tempPath);
+        $this->deleteTemporaryPhotoPaths($temporaryPhotos, $transaction->id);
+    }
+
+    /**
+     * Hapus path foto sementara secara aman hanya dari direktori temp_listing_photos pada disk local.
+     * Tidak pernah menyentuh foto permanen (disk public) atau berkas yang masih dipakai transaksi pending lain.
+     *
+     * @param  array<int|string, mixed>  $paths
+     */
+    protected function deleteTemporaryPhotoPaths(array $paths, ?int $excludeTransactionId = null): void
+    {
+        $cleanPaths = [];
+        foreach ($paths as $tempPath) {
+            if (! is_string($tempPath)) {
+                continue;
+            }
+
+            $normalized = ltrim(trim($tempPath), '/');
+            if (
+                $normalized === ''
+                || str_contains($normalized, '..')
+                || ! str_starts_with($normalized, 'temp_listing_photos/')
+            ) {
+                continue;
+            }
+
+            $cleanPaths[] = $normalized;
+        }
+
+        if ($cleanPaths === []) {
+            return;
+        }
+
+        // Pastikan tidak menghapus file yang masih direferensikan transaksi pending lain
+        $referencedElsewhere = [];
+        $otherPendingQuery = Transaction::query()
+            ->where('status', 'pending')
+            ->whereNotNull('form_payload');
+
+        if ($excludeTransactionId !== null) {
+            $otherPendingQuery->where('id', '!=', $excludeTransactionId);
+        }
+
+        foreach ($otherPendingQuery->get(['form_payload']) as $otherTx) {
+            $otherPhotos = (array) (($otherTx->form_payload ?? [])['temporary_photos'] ?? []);
+            foreach ($otherPhotos as $otherPhoto) {
+                if (is_string($otherPhoto)) {
+                    $referencedElsewhere[ltrim(trim($otherPhoto), '/')] = true;
+                }
+            }
+        }
+
+        foreach ($cleanPaths as $path) {
+            if (isset($referencedElsewhere[$path])) {
+                continue;
+            }
+
+            if (Storage::disk('local')->exists($path)) {
+                Storage::disk('local')->delete($path);
             }
         }
     }

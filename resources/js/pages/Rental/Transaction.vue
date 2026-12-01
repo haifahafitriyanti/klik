@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
+import FlashAlert from '@/components/marketplace/FlashAlert.vue';
 import MarketplaceNavbar from '@/components/marketplace/MarketplaceNavbar.vue';
 import MarketplaceFooter from '@/components/marketplace/MarketplaceFooter.vue';
+import { create as rentalCreate } from '@/routes/rental';
+import { cancel as cancelTransactionRoute } from '@/routes/rental/transaction';
 
 interface TransactionData {
     id: number;
@@ -60,6 +63,7 @@ const clientNotice = ref<{
 
 const isCheckingStatus = ref(false);
 const isSimulatingPayment = ref(false);
+const isCancelling = ref(false);
 const isSnapLoading = ref(false);
 
 // Countdown Timer logic
@@ -162,11 +166,8 @@ const payWithSnap = () => {
         },
         onClose: () => {
             isSnapLoading.value = false;
-            // FR-20: onClose = batalkan alur checkout di UI saja tanpa merusak data
-            clientNotice.value = {
-                type: 'warning',
-                message: 'Jendela pembayaran ditutup sebelum transaksi diselesaikan.',
-            };
+            // FR-20: Menutup jendela Snap membatalkan alur checkout di UI & mengajukan pembatalan ke backend
+            handleCancelCheckout(false);
         },
     });
 };
@@ -230,6 +231,30 @@ const copyOrderId = async () => {
 
 const isPaid = computed(() => props.transaction.status === 'paid');
 const isPending = computed(() => props.transaction.status === 'pending');
+const isCancelledOrFailed = computed(() => ['cancel', 'expire', 'failed'].includes(props.transaction.status));
+
+// FR-20: Ajukan pembatalan transaksi pending ke backend (tidak mengasumsikan gateway otomatis batal)
+const handleCancelCheckout = (askConfirmation = true) => {
+    if (!isPending.value || isCancelling.value) {
+        return;
+    }
+
+    if (askConfirmation && !confirm('Batalkan alur checkout ini? Anda perlu mengisi ulang form jika ingin menyewa lapak kembali.')) {
+        return;
+    }
+
+    isCancelling.value = true;
+    router.post(
+        cancelTransactionRoute.url(props.transaction.order_id),
+        {},
+        {
+            preserveScroll: true,
+            onFinish: () => {
+                isCancelling.value = false;
+            },
+        },
+    );
+};
 </script>
 
 <template>
@@ -240,6 +265,8 @@ const isPending = computed(() => props.transaction.status === 'pending');
 
         <main class="grow py-12 sm:py-20">
             <div class="mx-auto w-full max-w-3xl px-6 sm:px-8">
+                <FlashAlert />
+
                 <!-- Status Header Card -->
                 <div class="rounded-3xl border border-white/10 bg-[#0E1522]/90 p-8 sm:p-10 backdrop-blur-md shadow-2xl text-center">
                     <!-- Status Icon -->
@@ -249,6 +276,14 @@ const isPending = computed(() => props.transaction.status === 'pending');
                     >
                         <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" />
+                        </svg>
+                    </div>
+                    <div
+                        v-else-if="isCancelledOrFailed"
+                        class="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-400 border border-rose-500/30 mb-6"
+                    >
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                         </svg>
                     </div>
                     <div
@@ -267,6 +302,12 @@ const isPending = computed(() => props.transaction.status === 'pending');
                         Pembayaran Berhasil (PAID)
                     </span>
                     <span
+                        v-else-if="isCancelledOrFailed"
+                        class="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-4 py-1 text-xs font-bold text-rose-300 uppercase"
+                    >
+                        Transaksi {{ transaction.status }}
+                    </span>
+                    <span
                         v-else
                         class="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-4 py-1 text-xs font-bold text-amber-300"
                     >
@@ -274,12 +315,19 @@ const isPending = computed(() => props.transaction.status === 'pending');
                     </span>
 
                     <h1 class="mt-4 text-2xl sm:text-3xl font-black text-white tracking-tight">
-                        {{ isPaid ? 'Pembayaran Sewa Lapak Terverifikasi!' : 'Selesaikan Pembayaran Sewa Lapak' }}
+                        {{ isPaid
+                            ? 'Pembayaran Sewa Lapak Terverifikasi!'
+                            : isCancelledOrFailed
+                                ? 'Transaksi Sewa Lapak Tidak Aktif'
+                                : 'Selesaikan Pembayaran Sewa Lapak'
+                        }}
                     </h1>
                     <p class="mt-2 text-xs sm:text-sm text-[#A4AEBB] max-w-md mx-auto">
                         {{ isPaid
                             ? 'Lapak digital Anda telah aktif dan listing laptop Anda siap ditinjau/ditayangkan di katalog publik KLiK.'
-                            : 'Pilih metode pembayaran QRIS atau E-Wallet (GoPay / ShopeePay) untuk menyelesaikan sewa lapak Anda.'
+                            : isCancelledOrFailed
+                                ? 'Alur checkout ini telah dibatalkan atau kedaluwarsa. Silakan mulai checkout baru apabila masih ingin menyewa lapak.'
+                                : 'Pilih metode pembayaran QRIS atau E-Wallet (GoPay / ShopeePay) untuk menyelesaikan sewa lapak Anda.'
                         }}
                     </p>
 
@@ -341,6 +389,16 @@ const isPending = computed(() => props.transaction.status === 'pending');
                         </div>
                     </div>
 
+                    <!-- Action: Cancelled / Expired -> Buat Checkout Baru -->
+                    <div v-if="isCancelledOrFailed" class="mt-8">
+                        <Link
+                            :href="rentalCreate()"
+                            class="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#00EFA5] px-8 py-3.5 text-sm font-extrabold text-[#0B101A] shadow-[0_0_20px_rgba(0,239,165,0.3)] hover:bg-[#00d694] transition"
+                        >
+                            Buat Checkout Baru
+                        </Link>
+                    </div>
+
                     <!-- Action: Pay with Snap or Check Status -->
                     <div v-if="isPending" class="mt-8 space-y-4">
                         <button
@@ -355,17 +413,28 @@ const isPending = computed(() => props.transaction.status === 'pending');
                             <span>{{ isSnapLoading ? 'Membuka Midtrans Snap...' : 'Bayar Sekarang (QRIS & E-Wallet)' }}</span>
                         </button>
 
-                        <div class="flex items-center justify-center gap-4">
+                        <div class="flex flex-wrap items-center justify-center gap-4">
                             <button
                                 type="button"
                                 @click="checkStatus"
-                                :disabled="isCheckingStatus"
+                                :disabled="isCheckingStatus || isCancelling"
                                 class="inline-flex items-center gap-1.5 text-xs text-[#A4AEBB] hover:text-white transition disabled:opacity-50"
                             >
                                 <svg class="h-4 w-4" :class="{ 'animate-spin': isCheckingStatus }" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                                 </svg>
                                 <span>{{ isCheckingStatus ? 'Memperbarui status...' : 'Cek Status Pembayaran Terkini' }}</span>
+                            </button>
+
+                            <span class="text-white/20">•</span>
+
+                            <button
+                                type="button"
+                                @click="handleCancelCheckout(true)"
+                                :disabled="isCancelling"
+                                class="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-300/90 hover:text-rose-200 transition disabled:opacity-50"
+                            >
+                                <span>{{ isCancelling ? 'Membatalkan...' : 'Batalkan Checkout' }}</span>
                             </button>
                         </div>
 

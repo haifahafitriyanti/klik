@@ -54,7 +54,7 @@ class HomeController extends Controller
                     'penyimpanan' => $listing->penyimpanan,
                     'brand_name' => $listing->brand?->nama,
                     'category_name' => $listing->category?->nama,
-                    'photo_url' => $firstPhoto ? $firstPhoto->path : null,
+                    'photo_url' => $firstPhoto?->publicUrl(),
                     'created_at' => $listing->created_at?->diffForHumans(),
                 ];
             });

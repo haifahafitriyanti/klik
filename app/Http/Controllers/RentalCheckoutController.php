@@ -14,8 +14,10 @@ use Exception;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -61,8 +63,17 @@ class RentalCheckoutController extends Controller
         $user = $request->user();
         $validated = $request->validated();
 
-        /** @var Plan $plan */
-        $plan = Plan::query()->where('id', $validated['plan_id'])->firstOrFail();
+        $plan = Plan::query()
+            ->where('id', $validated['plan_id'])
+            ->where('is_active', true)
+            ->first();
+
+        if (! $plan instanceof Plan) {
+            throw ValidationException::withMessages([
+                'plan_id' => 'Paket sewa lapak yang dipilih tidak ditemukan atau sudah tidak aktif.',
+            ]);
+        }
+
         $weeks = $plan->is_custom ? (int) ($validated['custom_weeks'] ?? 4) : null;
 
         // Hitung ulang harga dan durasi di server; nilai apapun dari klien tidak dipercaya (FR-20, FR-24)
@@ -102,20 +113,43 @@ class RentalCheckoutController extends Controller
 
         $expiryMinutes = config('klik.transaction_expiry_minutes', 30);
 
-        // Buat baris transactions berstatus pending (JANGAN buat lapak/listing permanen di sini)
-        $transaction = Transaction::create([
-            'user_id' => $user->id,
-            'plan_id' => $plan->id,
-            'lapak_id' => null,
-            'order_id' => $this->pricingService->generateOrderId(),
-            'jumlah' => $pricing['jumlah'],
-            'durasi_hari' => $pricing['durasi_hari'],
-            'status' => 'pending',
-            'form_payload' => $formPayload,
-            'expires_at' => now()->addMinutes($expiryMinutes),
-            'tc_accepted_at' => now(),
-            'perlu_tinjauan' => false,
-        ]);
+        // Verifikasi ulang status aktif paket secara atomik sebelum membuat transaksi pending
+        try {
+            $transaction = DB::transaction(function () use ($plan, $user, $pricing, $formPayload, $expiryMinutes): Transaction {
+                $activePlan = Plan::query()
+                    ->where('id', $plan->id)
+                    ->where('is_active', true)
+                    ->sharedLock()
+                    ->first();
+
+                if (! $activePlan instanceof Plan) {
+                    throw ValidationException::withMessages([
+                        'plan_id' => 'Paket sewa lapak yang dipilih tidak ditemukan atau sudah tidak aktif.',
+                    ]);
+                }
+
+                // Buat baris transactions berstatus pending (JANGAN buat lapak/listing permanen di sini)
+                return Transaction::create([
+                    'user_id' => $user->id,
+                    'plan_id' => $activePlan->id,
+                    'lapak_id' => null,
+                    'order_id' => $this->pricingService->generateOrderId(),
+                    'jumlah' => $pricing['jumlah'],
+                    'durasi_hari' => $pricing['durasi_hari'],
+                    'status' => 'pending',
+                    'form_payload' => $formPayload,
+                    'expires_at' => now()->addMinutes($expiryMinutes),
+                    'tc_accepted_at' => now(),
+                    'perlu_tinjauan' => false,
+                ]);
+            });
+        } catch (ValidationException $e) {
+            foreach ($temporaryPhotos as $tempPath) {
+                Storage::disk('local')->delete($tempPath);
+            }
+
+            throw $e;
+        }
 
         return redirect()->route('rental.transaction.show', [
             'order_id' => $transaction->order_id,
@@ -167,6 +201,7 @@ class RentalCheckoutController extends Controller
                 'id' => $transaction->id,
                 'order_id' => $transaction->order_id,
                 'status' => $transaction->status,
+                'gateway_status' => $transaction->gateway_status,
                 'jumlah' => $transaction->jumlah,
                 'jumlah_formatted' => 'Rp'.number_format($transaction->jumlah, 0, ',', '.'),
                 'durasi_hari' => $transaction->durasi_hari,
@@ -218,5 +253,34 @@ class RentalCheckoutController extends Controller
         }
 
         return redirect()->back()->with('success', 'Simulasi pembayaran QRIS berhasil. Transaksi kini berstatus Paid.');
+    }
+
+    /**
+     * Batalkan transaksi pending milik pengguna (FR-20, FR-20a, FR-20b).
+     * Mencoba membatalkan ke Midtrans bila didukung tanpa mengasumsikan gateway otomatis batal.
+     */
+    public function cancel(Request $request, string $order_id): RedirectResponse
+    {
+        $user = $request->user();
+
+        $transaction = Transaction::where('order_id', $order_id)->firstOrFail();
+
+        if ((int) $transaction->user_id !== (int) $user->id) {
+            abort(403, 'Anda tidak berwenang membatalkan transaksi milik pengguna lain.');
+        }
+
+        $result = $this->activationService->cancel($transaction, $this->midtransService);
+
+        if (! $result['cancelled']) {
+            return redirect()->route('rental.transaction.show', ['order_id' => $transaction->order_id])
+                ->with('warning', 'Transaksi sudah dibayar dan tidak dapat dibatalkan.');
+        }
+
+        $message = $result['gateway_cancelled']
+            ? 'Checkout berhasil dibatalkan. Silakan buat checkout baru apabila ingin melanjutkan.'
+            : 'Alur checkout dibatalkan secara lokal. Jika pembayaran terlanjur masuk di gateway, transaksi akan ditandai untuk tinjauan admin.';
+
+        return redirect()->route('rental.transaction.show', ['order_id' => $transaction->order_id])
+            ->with('warning', $message);
     }
 }

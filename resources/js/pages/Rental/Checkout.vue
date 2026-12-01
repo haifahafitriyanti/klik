@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
+import FlashAlert from '@/components/marketplace/FlashAlert.vue';
 import MarketplaceNavbar from '@/components/marketplace/MarketplaceNavbar.vue';
 import MarketplaceFooter from '@/components/marketplace/MarketplaceFooter.vue';
 
@@ -169,6 +170,8 @@ const submitCheckout = () => {
 
         <main class="grow py-10 sm:py-16">
             <div class="mx-auto w-full max-w-[1400px] px-6 sm:px-8 lg:px-12">
+                <FlashAlert />
+
                 <!-- Page Title -->
                 <div class="text-center max-w-3xl mx-auto mb-12">
                     <span class="inline-flex items-center gap-2 rounded-full border border-[#00EFA5]/30 bg-[#00EFA5]/10 px-3.5 py-1 text-xs font-bold text-[#00EFA5] backdrop-blur-md">

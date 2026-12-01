@@ -312,3 +312,159 @@ test('checkout dengan berkas bukan gambar atau foto melebihi 2MB ditolak validas
     $response->assertSessionHasErrors(['photos.0', 'photos.1']);
     expect(Transaction::count())->toBe(0);
 });
+
+test('checkout dengan paket nonaktif ditolak dan tidak membuat transaksi maupun menyimpan foto sementara', function () {
+    $inactivePlan = Plan::create([
+        'nama' => 'Paket Promo Nonaktif',
+        'is_custom' => false,
+        'durasi_hari' => 30,
+        'harga' => 15000,
+        'is_active' => false,
+    ]);
+
+    $photo = UploadedFile::fake()->image('inactive_plan.jpg', 800, 600);
+
+    $payload = [
+        'plan_id' => $inactivePlan->id,
+        'judul' => 'Lenovo ThinkPad T480 Paket Nonaktif',
+        'category_id' => $this->category->id,
+        'brand_id' => $this->brand->id,
+        'model' => 'ThinkPad T480',
+        'prosesor' => 'Intel Core i5',
+        'ram_gb' => 8,
+        'penyimpanan' => '256 GB SSD',
+        'gpu_dedicated' => false,
+        'tipe_2in1' => false,
+        'kondisi' => 'Bekas',
+        'harga' => 3200000,
+        'deskripsi' => 'Deskripsi testing paket nonaktif tidak boleh checkout.',
+        'no_wa' => '081234567890',
+        'photos' => [$photo],
+        'syarat_ketentuan' => true,
+    ];
+
+    $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
+
+    $response->assertSessionHasErrors('plan_id');
+    expect(Transaction::count())->toBe(0)
+        ->and(Storage::disk('local')->allFiles())->toBeEmpty();
+});
+
+test('checkout dengan plan_id tidak ditemukan ditolak dan tidak membuat transaksi', function () {
+    $photo = UploadedFile::fake()->image('missing_plan.jpg', 800, 600);
+
+    $payload = [
+        'plan_id' => 999999,
+        'judul' => 'Lenovo ThinkPad Paket Tidak Ada',
+        'category_id' => $this->category->id,
+        'brand_id' => $this->brand->id,
+        'model' => 'ThinkPad T480',
+        'prosesor' => 'Intel Core i5',
+        'ram_gb' => 8,
+        'penyimpanan' => '256 GB SSD',
+        'gpu_dedicated' => false,
+        'tipe_2in1' => false,
+        'kondisi' => 'Bekas',
+        'harga' => 3200000,
+        'deskripsi' => 'Deskripsi testing paket tidak ditemukan.',
+        'no_wa' => '081234567890',
+        'photos' => [$photo],
+        'syarat_ketentuan' => true,
+    ];
+
+    $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
+
+    $response->assertSessionHasErrors('plan_id');
+    expect(Transaction::count())->toBe(0);
+});
+
+test('manipulasi plan_id melalui HTTP request ke paket custom nonaktif atau nilai tidak valid ditolak', function (mixed $tamperedPlanId) {
+    $photo = UploadedFile::fake()->image('tampered_plan.jpg', 800, 600);
+
+    if ($tamperedPlanId === 'inactive_custom') {
+        $inactiveCustom = Plan::create([
+            'nama' => 'Custom Nonaktif',
+            'is_custom' => true,
+            'durasi_hari' => null,
+            'harga' => null,
+            'harga_per_minggu' => 1000,
+            'is_active' => false,
+        ]);
+        $tamperedPlanId = $inactiveCustom->id;
+    }
+
+    $payload = [
+        'plan_id' => $tamperedPlanId,
+        'custom_weeks' => 2,
+        'judul' => 'Lenovo Manipulasi Plan ID',
+        'category_id' => $this->category->id,
+        'brand_id' => $this->brand->id,
+        'model' => 'ThinkPad T480',
+        'prosesor' => 'Intel Core i5',
+        'ram_gb' => 8,
+        'penyimpanan' => '256 GB SSD',
+        'gpu_dedicated' => false,
+        'tipe_2in1' => false,
+        'kondisi' => 'Bekas',
+        'harga' => 3200000,
+        'deskripsi' => 'Deskripsi testing manipulasi plan_id dari klien.',
+        'no_wa' => '081234567890',
+        'photos' => [$photo],
+        'syarat_ketentuan' => true,
+    ];
+
+    $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
+
+    $response->assertSessionHasErrors('plan_id');
+    expect(Transaction::count())->toBe(0);
+})->with([
+    'paket custom nonaktif' => ['inactive_custom'],
+    'nilai negatif' => [-1],
+    'string bukan angka' => ['abc'],
+]);
+
+test('transaksi existing tidak berubah ketika paket dinonaktifkan setelah pembelian', function () {
+    $photo = UploadedFile::fake()->image('existing_tx.jpg', 800, 600);
+
+    $payload = [
+        'plan_id' => $this->plan3Bulan->id,
+        'judul' => 'Lenovo Transaksi Sebelum Paket Nonaktif',
+        'category_id' => $this->category->id,
+        'brand_id' => $this->brand->id,
+        'model' => 'ThinkPad T480',
+        'prosesor' => 'Intel Core i5',
+        'ram_gb' => 16,
+        'penyimpanan' => '512 GB SSD',
+        'gpu_dedicated' => false,
+        'tipe_2in1' => false,
+        'kondisi' => 'Bekas',
+        'harga' => 3800000,
+        'deskripsi' => 'Deskripsi testing snapshot transaksi existing.',
+        'no_wa' => '081234567890',
+        'photos' => [$photo],
+        'syarat_ketentuan' => true,
+    ];
+
+    $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload)->assertRedirect();
+
+    $transaction = Transaction::where('user_id', $this->approvedUser->id)->latest('id')->firstOrFail();
+
+    // Admin menonaktifkan paket setelah transaksi sudah dibuat
+    $this->plan3Bulan->update(['is_active' => false]);
+
+    $freshTransaction = $transaction->fresh();
+    expect($freshTransaction)->not->toBeNull()
+        ->and($freshTransaction->jumlah)->toBe(40000)
+        ->and($freshTransaction->durasi_hari)->toBe(90)
+        ->and($freshTransaction->status)->toBe('pending')
+        ->and($freshTransaction->plan_id)->toBe($this->plan3Bulan->id);
+
+    // Checkout BARU dengan paket yang baru dinonaktifkan wajib ditolak
+    $newPhoto = UploadedFile::fake()->image('after_disable.jpg', 800, 600);
+    $secondResponse = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), array_merge($payload, [
+        'photos' => [$newPhoto],
+    ]));
+
+    $secondResponse->assertSessionHasErrors('plan_id');
+    expect(Transaction::count())->toBe(1);
+});

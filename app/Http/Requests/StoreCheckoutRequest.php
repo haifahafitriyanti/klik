@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Models\Plan;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
 class StoreCheckoutRequest extends FormRequest
@@ -28,8 +29,8 @@ class StoreCheckoutRequest extends FormRequest
     public function rules(): array
     {
         return [
-            // Pilihan Paket
-            'plan_id' => ['required', 'integer', 'exists:plans,id'],
+            // Pilihan Paket (hanya paket aktif yang boleh dipilih, FR-20 & FR-63)
+            'plan_id' => ['required', 'integer', Rule::exists('plans', 'id')->where('is_active', true)],
             'custom_weeks' => ['nullable', 'integer', 'min:1', 'max:52'],
 
             // Spesifikasi Laptop (FR-30)
@@ -67,7 +68,10 @@ class StoreCheckoutRequest extends FormRequest
         return [
             function (Validator $validator) {
                 if ($this->filled('plan_id')) {
-                    $plan = Plan::query()->where('id', $this->input('plan_id'))->first();
+                    $plan = Plan::query()
+                        ->where('id', $this->input('plan_id'))
+                        ->where('is_active', true)
+                        ->first();
                     if ($plan instanceof Plan && $plan->is_custom) {
                         $weeks = $this->input('custom_weeks');
                         if ($weeks === null || ! is_numeric($weeks) || (int) $weeks < 1 || (int) $weeks > 52) {
@@ -88,7 +92,7 @@ class StoreCheckoutRequest extends FormRequest
     {
         return [
             'plan_id.required' => 'Pilih paket sewa lapak yang diinginkan.',
-            'plan_id.exists' => 'Paket sewa lapak yang dipilih tidak valid.',
+            'plan_id.exists' => 'Paket sewa lapak yang dipilih tidak ditemukan atau sudah tidak aktif.',
             'custom_weeks.min' => 'Durasi paket custom minimal 1 minggu.',
             'custom_weeks.max' => 'Durasi paket custom maksimal 52 minggu.',
             'judul.required' => 'Judul listing laptop wajib diisi.',

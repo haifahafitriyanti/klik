@@ -217,17 +217,10 @@ class ProcessTimeEventsCommand extends Command
     }
 
     /**
-     * Bersihkan file foto sementara dari penyimpanan lokal.
+     * Bersihkan file foto sementara dari penyimpanan lokal melalui mekanisme aman PaymentActivationService.
      */
     protected function cleanupTransactionPhotos(Transaction $transaction): void
     {
-        $payload = (array) ($transaction->form_payload ?? []);
-        $temporaryPhotos = (array) ($payload['temporary_photos'] ?? []);
-
-        foreach ($temporaryPhotos as $tempPath) {
-            if (is_string($tempPath) && Storage::disk('local')->exists($tempPath)) {
-                Storage::disk('local')->delete($tempPath);
-            }
-        }
+        $this->activationService->cleanupTemporaryPhotos($transaction);
     }
 }

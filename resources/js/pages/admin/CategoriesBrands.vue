@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Head, Link, useForm, router } from '@inertiajs/vue3';
 import { ref } from 'vue';
+import FlashAlert from '@/components/marketplace/FlashAlert.vue';
 
 interface CategoryItem {
     id: number;
@@ -143,6 +144,8 @@ const deleteBrand = (b: BrandItem) => {
         <!-- Main Content -->
         <main class="grow p-8 overflow-y-auto">
             <div class="max-w-6xl mx-auto space-y-10">
+                <FlashAlert />
+
                 <!-- Section Kategori -->
                 <div>
                     <div class="flex items-center justify-between mb-4">
