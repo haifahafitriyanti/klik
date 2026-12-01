@@ -102,6 +102,13 @@ const getTypeConfig = (tipe: string) => {
                 iconColor: 'text-red-400',
                 glowBg: 'from-red-500/10',
             };
+        case 'lapak_expiring':
+            return {
+                label: 'Pengingat Masa Sewa',
+                badgeBg: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+                iconColor: 'text-amber-400',
+                glowBg: 'from-amber-500/10',
+            };
         default:
             return {
                 label: 'Pemberitahuan Sistem',

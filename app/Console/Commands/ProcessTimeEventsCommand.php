@@ -6,12 +6,14 @@ use App\Models\Lapak;
 use App\Models\Listing;
 use App\Models\Transaction;
 use App\Services\MidtransService;
+use App\Services\NotificationService;
 use App\Services\PaymentActivationService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Throwable;
 
 class ProcessTimeEventsCommand extends Command
 {
@@ -31,7 +33,8 @@ class ProcessTimeEventsCommand extends Command
 
     public function __construct(
         protected MidtransService $midtransService,
-        protected PaymentActivationService $activationService
+        protected PaymentActivationService $activationService,
+        protected NotificationService $notificationService
     ) {
         parent::__construct();
     }
@@ -46,8 +49,9 @@ class ProcessTimeEventsCommand extends Command
         $reconciled = $this->processPendingTransactions();
         $cleanedPhotos = $this->cleanupOrphanPhotos();
         $expiredLapaks = $this->expireLapaksAndListings();
+        $remindersSent = $this->sendExpirationReminders();
 
-        $this->info("Selesai: {$reconciled} transaksi diproses, {$cleanedPhotos} foto yatim dibersihkan, {$expiredLapaks} lapak kedaluwarsa.");
+        $this->info("Selesai: {$reconciled} transaksi diproses, {$cleanedPhotos} foto yatim dibersihkan, {$expiredLapaks} lapak kedaluwarsa, {$remindersSent} pengingat masa sewa dikirim.");
 
         return Command::SUCCESS;
     }
@@ -214,6 +218,71 @@ class ProcessTimeEventsCommand extends Command
         }
 
         return $count;
+    }
+
+    /**
+     * FR-36, FR-71, FR-84: Kirim pengingat dalam website untuk lapak aktif dengan sisa masa sewa <= 5 hari
+     * (termasuk catch-up bila sisa < 5 hari dan belum pernah menerima pengingat).
+     * Pembuatan notifikasi dan pembaruan reminder_sent_at berjalan atomik dalam DB::transaction + lockForUpdate.
+     */
+    protected function sendExpirationReminders(): int
+    {
+        $now = Carbon::now();
+        $threshold = $now->copy()->addDays(5);
+
+        $candidateLapaks = Lapak::query()
+            ->where('status', 'aktif')
+            ->whereNull('reminder_sent_at')
+            ->where('expires_at', '>', $now)
+            ->where('expires_at', '<=', $threshold)
+            ->get(['id']);
+
+        $sentCount = 0;
+        $message = 'Lapak Anda akan segera habis masa sewanya. Silakan periksa informasi masa berlaku lapak pada dashboard penjual.';
+
+        foreach ($candidateLapaks as $lapak) {
+            try {
+                $sent = DB::transaction(function () use ($lapak, $now, $threshold, $message): bool {
+                    /** @var Lapak|null $lockedLapak */
+                    $lockedLapak = Lapak::query()
+                        ->where('id', $lapak->id)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (
+                        ! $lockedLapak instanceof Lapak
+                        || $lockedLapak->status !== 'aktif'
+                        || $lockedLapak->reminder_sent_at !== null
+                        || $lockedLapak->expires_at->lessThanOrEqualTo($now)
+                        || $lockedLapak->expires_at->greaterThan($threshold)
+                    ) {
+                        return false;
+                    }
+
+                    $this->notificationService->create(
+                        $lockedLapak->user_id,
+                        NotificationService::TYPE_LAPAK_EXPIRING,
+                        $lockedLapak->id,
+                        $message
+                    );
+
+                    $lockedLapak->reminder_sent_at = $now;
+                    $lockedLapak->save();
+
+                    return true;
+                });
+
+                if ($sent) {
+                    $sentCount++;
+                }
+            } catch (Throwable $e) {
+                Log::error('Gagal mengirim pengingat masa sewa lapak (FR-84): '.$e->getMessage(), [
+                    'lapak_id' => $lapak->id,
+                ]);
+            }
+        }
+
+        return $sentCount;
     }
 
     /**

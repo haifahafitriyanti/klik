@@ -15,6 +15,8 @@ class NotificationService
 
     public const TYPE_LAPAK_CLOSED = 'lapak_closed';
 
+    public const TYPE_LAPAK_EXPIRING = 'lapak_expiring';
+
     /**
      * Buat notifikasi baru untuk pengguna di dalam website (PRD FR-51, FR-70).
      *
