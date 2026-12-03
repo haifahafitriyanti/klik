@@ -509,3 +509,22 @@ test('36. guest dapat mengakses homepage dan katalog publik secara bebas tanpa l
     $catalogResponse = $this->get(route('catalog.index'));
     $catalogResponse->assertOk();
 });
+
+test('37. pengguna biasa yang login setelah membuka URL admin tidak dialihkan ke halaman admin', function () {
+    $user = User::factory()->verified()->create([
+        'nim' => '2101092099',
+        'role' => 'user',
+        'password' => 'secret123',
+    ]);
+
+    // Guest mencoba akses halaman admin sehingga session menyimpan url.intended = /admin
+    $this->get(route('admin.dashboard'))->assertRedirect(route('login'));
+
+    $loginResponse = $this->post(route('login.store'), [
+        'nim' => '2101092099',
+        'password' => 'secret123',
+    ]);
+
+    $this->assertAuthenticatedAs($user);
+    $loginResponse->assertRedirect(route('home'));
+});

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed } from 'vue';
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import FlashAlert from '@/components/marketplace/FlashAlert.vue';
 import MarketplaceNavbar from '@/components/marketplace/MarketplaceNavbar.vue';
@@ -17,12 +17,14 @@ interface TransactionData {
     expires_at: string;
     tc_accepted_at: string;
     created_at?: string;
+    paid_at?: string | null;
+    payment_type?: string | null;
     plan: {
         id: number;
         nama: string;
         is_custom: boolean;
     };
-    form_payload: {
+    form_payload?: {
         judul?: string;
         model?: string;
         prosesor?: string;
@@ -32,7 +34,7 @@ interface TransactionData {
         no_wa?: string;
         kondisi?: string;
         [key: string]: unknown;
-    };
+    } | null;
 }
 
 interface Props {
@@ -232,6 +234,23 @@ const copyOrderId = async () => {
 const isPaid = computed(() => props.transaction.status === 'paid');
 const isPending = computed(() => props.transaction.status === 'pending');
 const isCancelledOrFailed = computed(() => ['cancel', 'expire', 'failed'].includes(props.transaction.status));
+
+watch(
+    () => props.transaction.status,
+    (newStatus) => {
+        if (newStatus !== 'pending' && timer) {
+            clearInterval(timer);
+            timer = null;
+        }
+        if (newStatus === 'paid' && clientNotice.value.type !== null) {
+            clientNotice.value = {
+                type: null,
+                message: '',
+            };
+        }
+    },
+    { immediate: true },
+);
 
 // FR-20: Ajukan pembatalan transaksi pending ke backend (tidak mengasumsikan gateway otomatis batal)
 const handleCancelCheckout = (askConfirmation = true) => {
@@ -462,33 +481,49 @@ const handleCancelCheckout = (askConfirmation = true) => {
 
                     <!-- Ringkasan Paket & Listing -->
                     <div class="mt-8 rounded-2xl border border-white/10 bg-black/30 p-6 text-left space-y-4">
-                        <div class="flex justify-between items-center border-b border-white/5 pb-3">
+                        <div
+                            class="flex justify-between items-center"
+                            :class="{ 'border-b border-white/5 pb-3': Boolean(transaction.form_payload) || Boolean(transaction.payment_type) }"
+                        >
                             <span class="text-xs text-[#A4AEBB]">Paket Sewa:</span>
                             <span class="text-sm font-bold text-white">
                                 {{ transaction.plan.nama }} ({{ transaction.durasi_hari }} Hari Sewa)
                             </span>
                         </div>
 
-                        <div class="flex justify-between items-center border-b border-white/5 pb-3">
-                            <span class="text-xs text-[#A4AEBB]">Judul Laptop:</span>
-                            <span class="text-sm font-bold text-white truncate max-w-[280px]">
-                                {{ transaction.form_payload.judul || '-' }}
+                        <div
+                            v-if="transaction.payment_type"
+                            class="flex justify-between items-center"
+                            :class="{ 'border-b border-white/5 pb-3': Boolean(transaction.form_payload) }"
+                        >
+                            <span class="text-xs text-[#A4AEBB]">Metode Pembayaran:</span>
+                            <span class="text-sm font-bold text-[#00EFA5] uppercase">
+                                {{ transaction.payment_type }}
                             </span>
                         </div>
 
-                        <div class="flex justify-between items-center border-b border-white/5 pb-3">
-                            <span class="text-xs text-[#A4AEBB]">Harga Jual Laptop:</span>
-                            <span class="text-sm font-bold text-[#00EFA5]">
-                                Rp{{ (transaction.form_payload.harga || 0).toLocaleString('id-ID') }}
-                            </span>
-                        </div>
+                        <template v-if="transaction.form_payload">
+                            <div class="flex justify-between items-center border-b border-white/5 pb-3">
+                                <span class="text-xs text-[#A4AEBB]">Judul Laptop:</span>
+                                <span class="text-sm font-bold text-white truncate max-w-[280px]">
+                                    {{ transaction.form_payload?.judul || '-' }}
+                                </span>
+                            </div>
 
-                        <div class="flex justify-between items-center">
-                            <span class="text-xs text-[#A4AEBB]">Nomor WhatsApp Penjual:</span>
-                            <span class="text-sm font-semibold text-white font-mono">
-                                {{ transaction.form_payload.no_wa || '-' }}
-                            </span>
-                        </div>
+                            <div class="flex justify-between items-center border-b border-white/5 pb-3">
+                                <span class="text-xs text-[#A4AEBB]">Harga Jual Laptop:</span>
+                                <span class="text-sm font-bold text-[#00EFA5]">
+                                    Rp{{ Number(transaction.form_payload?.harga || 0).toLocaleString('id-ID') }}
+                                </span>
+                            </div>
+
+                            <div class="flex justify-between items-center">
+                                <span class="text-xs text-[#A4AEBB]">Nomor WhatsApp Penjual:</span>
+                                <span class="text-sm font-semibold text-white font-mono">
+                                    {{ transaction.form_payload?.no_wa || '-' }}
+                                </span>
+                            </div>
+                        </template>
                     </div>
 
                     <!-- Notice Section -->

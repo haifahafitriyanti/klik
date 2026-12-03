@@ -93,10 +93,21 @@ class ProcessTimeEventsCommand extends Command
                 $transactionStatus = $gatewayData ? (string) ($gatewayData->transaction_status ?? '') : null;
                 $fraudStatus = $gatewayData ? (string) ($gatewayData->fraud_status ?? 'accept') : 'accept';
                 $paymentType = $gatewayData ? (string) ($gatewayData->payment_type ?? 'qris') : 'qris';
+                $gatewayGrossAmount = $gatewayData && isset($gatewayData->gross_amount)
+                    ? (int) round((float) $gatewayData->gross_amount)
+                    : null;
+                $isAmountValid = $gatewayGrossAmount === null || $gatewayGrossAmount === (int) $lockedTransaction->jumlah;
 
-                $isGatewaySuccess = in_array($transactionStatus, ['capture', 'settlement'], true) && $fraudStatus === 'accept';
+                $isGatewayPaidStatus = in_array($transactionStatus, ['capture', 'settlement'], true) && $fraudStatus === 'accept';
 
-                if ($isGatewaySuccess) {
+                if ($isGatewayPaidStatus && ! $isAmountValid) {
+                    $lockedTransaction->gateway_status = $transactionStatus;
+                    $lockedTransaction->perlu_tinjauan = true;
+                    $lockedTransaction->review_reason = "Nominal gateway ({$gatewayGrossAmount}) tidak sesuai dengan jumlah transaksi lokal ({$lockedTransaction->jumlah}) saat rekonsiliasi FR-80.";
+                    $lockedTransaction->save();
+
+                    Log::alert("Rekonsiliasi FR-80: Transaksi {$orderId} ditandai perlu tinjauan karena nominal gateway tidak cocok.");
+                } elseif ($isGatewayPaidStatus) {
                     // Gateway ternyata sukses -> jalankan aktivasi resmi (buat lapak, listing, pindahkan foto)
                     $this->activationService->activate($lockedTransaction, $paymentType, (string) $transactionStatus);
                     Log::info("Rekonsiliasi FR-80: Transaksi {$orderId} diaktivasi sukses sesuai status gateway.");

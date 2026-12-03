@@ -35,6 +35,14 @@ class LoginResponse implements LoginResponseContract, RegisterResponseContract, 
             return redirect()->intended(route('admin.dashboard'));
         }
 
+        $intendedUrl = $request->session()->get('url.intended');
+        if (is_string($intendedUrl)) {
+            $intendedPath = (string) parse_url($intendedUrl, PHP_URL_PATH);
+            if ($intendedPath === '/admin' || str_starts_with($intendedPath, '/admin/')) {
+                $request->session()->forget('url.intended');
+            }
+        }
+
         if ($user && ! $user->isApproved()) {
             return redirect()->intended(route('verification.status'));
         }

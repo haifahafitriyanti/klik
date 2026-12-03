@@ -9,6 +9,8 @@ use App\Models\Category;
 use App\Models\Lapak;
 use App\Models\Listing;
 use App\Models\ListingPhoto;
+use DomainException;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -16,8 +18,11 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
+use RuntimeException;
+use Throwable;
 
 class SellerDashboardController extends Controller
 {
@@ -125,28 +130,78 @@ class SellerDashboardController extends Controller
     }
 
     /**
-     * Tandai listing sebagai terjual (FR-33).
-     * Status listing aktif -> terjual, sold_at tercatat, dan otomatis hilang dari katalog.
+     * Tandai listing sebagai terjual (FR-42).
+     * Berjalan dalam DB::transaction dengan urutan row lock kanonik Lapak -> Listing.
+     * Status listing aktif -> terjual, sold_at tercatat, lapak tetap aktif, dan hilang dari katalog.
      */
     public function markAsSold(Request $request, Listing $listing): RedirectResponse
     {
-        // Otorisasi melalui ListingPolicy::markAsSold
+        $user = $request->user();
+        if (! $user) {
+            abort(403);
+        }
+
+        // Otorisasi awal melalui ListingPolicy::markAsSold
         Gate::authorize('markAsSold', $listing);
 
-        $listing->update([
-            'status' => 'terjual',
-            'sold_at' => Carbon::now(),
-        ]);
+        try {
+            DB::transaction(function () use ($user, $listing): void {
+                $now = Carbon::now();
+
+                /** @var Lapak|null $lockedLapak */
+                $lockedLapak = Lapak::query()
+                    ->where('id', $listing->lapak_id)
+                    ->lockForUpdate()
+                    ->first();
+
+                /** @var Listing|null $lockedListing */
+                $lockedListing = Listing::query()
+                    ->where('id', $listing->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (
+                    ! $lockedLapak instanceof Lapak
+                    || ! $lockedListing instanceof Listing
+                    || (int) $lockedLapak->user_id !== (int) $user->id
+                    || (int) $lockedListing->lapak_id !== (int) $lockedLapak->id
+                    || ! $user->isApproved()
+                    || $user->isSuspended()
+                ) {
+                    throw new AuthorizationException('Anda tidak berhak menandai listing ini sebagai terjual.');
+                }
+
+                if ($lockedLapak->status !== 'aktif' || $lockedLapak->expires_at->lessThanOrEqualTo($now)) {
+                    throw new DomainException('Listing tidak dapat ditandai terjual karena lapak sudah tidak aktif atau masa sewanya telah berakhir.');
+                }
+
+                if ($lockedListing->status !== 'aktif') {
+                    throw new DomainException('Hanya listing berstatus aktif yang dapat ditandai terjual.');
+                }
+
+                $lockedListing->update([
+                    'status' => 'terjual',
+                    'sold_at' => $now,
+                ]);
+            });
+        } catch (DomainException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
 
         return redirect()->back()->with('success', 'Listing berhasil ditandai terjual! Anda sekarang dapat memasang laptop lain di lapak ini.');
     }
 
     /**
      * Ganti laptop baru pada lapak aktif setelah laptop sebelumnya terjual (FR-38, T-26, T-27, T-28).
-     * Berjalan di dalam DB::transaction dengan lockForUpdate pada baris lapak.
+     * Berjalan di dalam DB::transaction dengan urutan row lock kanonik Lapak -> Listing.
      */
     public function replaceLaptop(ReplaceLaptopRequest $request, Listing $listing): RedirectResponse
     {
+        $user = $request->user();
+        if (! $user) {
+            abort(403);
+        }
+
         $validated = $request->validated();
         $lapak = $listing->lapak;
 
@@ -154,32 +209,62 @@ class SellerDashboardController extends Controller
             abort(404, 'Lapak tidak ditemukan.');
         }
 
+        /** @var list<string> $storedPhotoPaths */
+        $storedPhotoPaths = [];
+
         try {
-            DB::transaction(function () use ($lapak, $validated, $request) {
+            DB::transaction(function () use ($user, $lapak, $listing, $validated, $request, &$storedPhotoPaths): void {
+                $now = Carbon::now();
+
                 /** @var Lapak|null $lockedLapak */
-                $lockedLapak = Lapak::where('id', $lapak->id)
+                $lockedLapak = Lapak::query()
+                    ->where('id', $lapak->id)
                     ->lockForUpdate()
                     ->first();
 
-                if (! $lockedLapak) {
-                    throw new \RuntimeException('Lapak tidak ditemukan.');
+                if (! $lockedLapak instanceof Lapak) {
+                    throw new RuntimeException('Lapak tidak ditemukan.');
+                }
+
+                if (
+                    (int) $lockedLapak->user_id !== (int) $user->id
+                    || ! $user->isApproved()
+                    || $user->isSuspended()
+                ) {
+                    throw new AuthorizationException('Anda tidak berhak mengganti laptop pada lapak ini.');
                 }
 
                 // Validasi ulang kondisi lapak dalam kunci transaksi
-                if ($lockedLapak->status !== 'aktif' || $lockedLapak->expires_at->isPast()) {
-                    throw new \DomainException('Lapak sudah tidak aktif atau masa sewanya telah berakhir.');
+                if ($lockedLapak->status !== 'aktif' || $lockedLapak->expires_at->lessThanOrEqualTo($now)) {
+                    throw new DomainException('Lapak sudah tidak aktif atau masa sewanya telah berakhir.');
                 }
 
-                // Pastikan tidak ada listing yang masih aktif di lapak ini (T-26)
-                $hasActiveListing = Listing::where('lapak_id', $lockedLapak->id)
-                    ->where('status', 'aktif')
+                // Pastikan tidak ada listing berstatus aktif maupun tersembunyi pada lapak ini (FR-34, FR-38, T-26, T-28)
+                $hasBlockingListing = Listing::query()
+                    ->where('lapak_id', $lockedLapak->id)
+                    ->whereIn('status', ['aktif', 'tersembunyi'])
+                    ->lockForUpdate()
                     ->exists();
 
-                if ($hasActiveListing) {
-                    throw new \DomainException('Lapak ini masih memiliki listing aktif. Hanya satu laptop yang boleh aktif bersamaan.');
+                if ($hasBlockingListing) {
+                    throw new DomainException('Lapak ini masih memiliki listing aktif atau sedang tersembunyi dalam moderasi.');
                 }
 
-                $now = Carbon::now();
+                // Pastikan listing terakhir pada lapak ini adalah listing yang dirujuk dan berstatus terjual
+                /** @var Listing|null $latestListing */
+                $latestListing = Listing::query()
+                    ->where('lapak_id', $lockedLapak->id)
+                    ->orderByDesc('id')
+                    ->lockForUpdate()
+                    ->first();
+
+                if (
+                    ! $latestListing instanceof Listing
+                    || (int) $latestListing->id !== (int) $listing->id
+                    || $latestListing->status !== 'terjual'
+                ) {
+                    throw new DomainException('Penggantian laptop hanya dapat dilakukan setelah listing terakhir berstatus terjual.');
+                }
 
                 // Buat listing baru untuk laptop pengganti
                 $newListing = Listing::create([
@@ -208,6 +293,11 @@ class SellerDashboardController extends Controller
                     $photos = $request->file('photos');
                     foreach ($photos as $photo) {
                         $path = $photo->store("listing_photos/{$newListing->id}", 'public');
+                        if (! is_string($path)) {
+                            throw new RuntimeException('Gagal menyimpan berkas foto laptop pengganti.');
+                        }
+                        $storedPhotoPaths[] = $path;
+
                         ListingPhoto::create([
                             'listing_id' => $newListing->id,
                             'path' => $path,
@@ -215,14 +305,59 @@ class SellerDashboardController extends Controller
                     }
                 }
             });
-        } catch (\DomainException $e) {
+        } catch (AuthorizationException $e) {
+            $this->cleanupUploadedListingPhotos($storedPhotoPaths);
+
+            throw $e;
+        } catch (DomainException $e) {
+            $this->cleanupUploadedListingPhotos($storedPhotoPaths);
+
             return redirect()->back()->with('error', $e->getMessage());
         } catch (QueryException $e) {
-            // Tangkap pelanggaran UNIQUE active_lapak_id (FR-34)
-            return redirect()->back()->with('error', 'Gagal memasang laptop: Terjadi konflik listing aktif pada lapak ini.');
+            $this->cleanupUploadedListingPhotos($storedPhotoPaths);
+
+            if ($this->isUniqueActiveLapakViolation($e)) {
+                return redirect()->back()->with('error', 'Gagal memasang laptop: Terjadi konflik listing aktif pada lapak ini.');
+            }
+
+            throw $e;
+        } catch (Throwable $e) {
+            $this->cleanupUploadedListingPhotos($storedPhotoPaths);
+
+            throw $e;
         }
 
         return redirect()->back()->with('success', 'Laptop pengganti berhasil dipasang dan langsung aktif di katalog.');
+    }
+
+    /**
+     * Bersihkan foto yang terlanjur diunggah apabila transaksi database gagal/di-rollback.
+     *
+     * @param  list<string>  $paths
+     */
+    protected function cleanupUploadedListingPhotos(array $paths): void
+    {
+        if ($paths !== []) {
+            Storage::disk('public')->delete($paths);
+        }
+    }
+
+    /**
+     * Periksa secara spesifik apakah QueryException merupakan pelanggaran UNIQUE active_lapak_id (FR-34).
+     */
+    protected function isUniqueActiveLapakViolation(QueryException $exception): bool
+    {
+        $sqlState = (string) ($exception->errorInfo[0] ?? $exception->getCode());
+        $driverCode = (int) ($exception->errorInfo[1] ?? 0);
+        $message = $exception->getMessage();
+
+        if (! in_array($sqlState, ['23000', '23505'], true) && $driverCode !== 1062) {
+            return false;
+        }
+
+        return str_contains($message, 'uq_listings_active_lapak_id')
+            || str_contains($message, 'listings.active_lapak_id')
+            || str_contains($message, 'active_lapak_id');
     }
 
     /**

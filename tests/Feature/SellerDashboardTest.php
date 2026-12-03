@@ -4,9 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\Brand;
 use App\Models\Category;
+use App\Models\Inquiry;
 use App\Models\Lapak;
 use App\Models\Listing;
+use App\Models\ListingPhoto;
 use App\Models\Plan;
+use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -445,5 +448,467 @@ class SellerDashboardTest extends TestCase
             ->where('status', 'aktif')
             ->count();
         $this->assertEquals(1, $activeListingsCount);
+    }
+
+    /**
+     * Phase 1.1: Tandai terjual mempertahankan lapak aktif, expires_at, transaksi, riwayat, dan inquiry;
+     * serta request berulang tidak mengubah sold_at.
+     */
+    public function test_mark_as_sold_preserves_lapak_lifecycle_inquiries_and_prevents_repeat_sold_at_overwrite(): void
+    {
+        $initialNow = now()->startOfSecond();
+        $this->travelTo($initialNow);
+
+        $expectedExpiresAt = $initialNow->copy()->addDays(90);
+
+        $lapak = Lapak::create([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'aktif',
+            'harga_saat_beli' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => $initialNow,
+            'started_at' => $initialNow,
+            'expires_at' => $expectedExpiresAt,
+            'paused_at' => null,
+        ]);
+
+        $transaction = new Transaction([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'lapak_id' => $lapak->id,
+            'order_id' => 'KLIK-261203-SOLD1',
+            'jumlah' => 40000,
+            'durasi_hari' => 90,
+            'expires_at' => $initialNow->copy()->addMinutes(30),
+            'tc_accepted_at' => $initialNow,
+            'paid_at' => $initialNow,
+        ]);
+        $transaction->status = 'paid';
+        $transaction->save();
+
+        $listing = Listing::create([
+            'lapak_id' => $lapak->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'ThinkPad T14 Siap COD',
+            'model' => 'T14 Gen 1',
+            'prosesor' => 'Ryzen 5 Pro 4650U',
+            'ram_gb' => 16,
+            'penyimpanan' => '512GB NVMe',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 5800000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Kondisi terawat siap pakai',
+            'no_wa' => '081234567890',
+            'status' => 'aktif',
+            'terakhir_dikonfirmasi' => $initialNow,
+        ]);
+
+        $inquiry = Inquiry::create([
+            'listing_id' => $listing->id,
+            'buyer_id' => $this->sellerB->id,
+            'clicked_at' => $initialNow,
+        ]);
+
+        $soldMoment = $initialNow->copy()->addMinutes(10);
+        $this->travelTo($soldMoment);
+
+        $response = $this->actingAs($this->sellerA)
+            ->post(route('seller.listings.sold', ['listing' => $listing->id]));
+
+        $response->assertRedirect();
+        $response->assertSessionHas('success');
+
+        $lapak->refresh();
+        $listing->refresh();
+        $transaction->refresh();
+
+        $this->assertSame('aktif', $lapak->status);
+        $this->assertNull($lapak->paused_at);
+        $this->assertTrue($lapak->expires_at->equalTo($expectedExpiresAt));
+        $this->assertSame('terjual', $listing->status);
+        $this->assertNotNull($listing->sold_at);
+        $this->assertTrue($listing->sold_at->equalTo($soldMoment));
+        $this->assertSame('paid', $transaction->status);
+        $this->assertDatabaseHas('inquiries', ['id' => $inquiry->id, 'listing_id' => $listing->id]);
+
+        // Riwayat listing tetap tersedia pada dashboard penjual
+        $this->actingAs($this->sellerA)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('lapaks.0.status', 'aktif')
+                ->where('lapaks.0.active_listing', null)
+                ->has('lapaks.0.history_listings', 1)
+                ->where('lapaks.0.history_listings.0.id', $listing->id)
+                ->where('lapaks.0.history_listings.0.status', 'terjual')
+            );
+
+        // Request berulang pada waktu berbeda ditolak dan TIDAK menimpa sold_at
+        $this->travelTo($soldMoment->copy()->addHour());
+
+        $repeatResponse = $this->actingAs($this->sellerA)
+            ->post(route('seller.listings.sold', ['listing' => $listing->id]));
+
+        $repeatResponse->assertStatus(403);
+
+        $listing->refresh();
+        $this->assertTrue($listing->sold_at->equalTo($soldMoment));
+    }
+
+    /**
+     * Phase 1.1: Matriks penolakan markAsSold untuk pengguna lain, status listing tidak aktif,
+     * status lapak jeda/habis/ditutup, serta tepat saat mencapai expires_at.
+     */
+    public function test_mark_as_sold_rejects_non_owner_and_invalid_listing_or_lapak_states(): void
+    {
+        $now = now()->startOfSecond();
+        $this->travelTo($now);
+
+        // 1. Pengguna lain ditolak
+        $lapakOwner = Lapak::create([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'aktif',
+            'harga_saat_beli' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => $now,
+            'started_at' => $now,
+            'expires_at' => $now->copy()->addDays(30),
+        ]);
+        $activeListing = Listing::create([
+            'lapak_id' => $lapakOwner->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'Laptop Milik Seller A',
+            'model' => 'T480',
+            'prosesor' => 'Core i5',
+            'ram_gb' => 8,
+            'penyimpanan' => '256GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 4000000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Milik Seller A',
+            'no_wa' => '081234567890',
+            'status' => 'aktif',
+        ]);
+
+        $this->actingAs($this->sellerB)
+            ->post(route('seller.listings.sold', ['listing' => $activeListing->id]))
+            ->assertStatus(403);
+        $this->assertSame('aktif', $activeListing->fresh()->status);
+
+        // 2. Listing tersembunyi & kedaluwarsa ditolak
+        foreach (['tersembunyi', 'kedaluwarsa'] as $invalidListingStatus) {
+            $listingInvalid = Listing::create([
+                'lapak_id' => $lapakOwner->id,
+                'category_id' => $this->category->id,
+                'brand_id' => $this->brand->id,
+                'judul' => "Laptop Status {$invalidListingStatus}",
+                'model' => 'T480',
+                'prosesor' => 'Core i5',
+                'ram_gb' => 8,
+                'penyimpanan' => '256GB SSD',
+                'gpu_dedicated' => false,
+                'tipe_2in1' => false,
+                'harga' => 4000000,
+                'kondisi' => 'bekas_mulus',
+                'deskripsi' => 'Status non aktif',
+                'no_wa' => '081234567890',
+                'status' => $invalidListingStatus,
+            ]);
+
+            $this->actingAs($this->sellerA)
+                ->post(route('seller.listings.sold', ['listing' => $listingInvalid->id]))
+                ->assertStatus(403);
+            $this->assertSame($invalidListingStatus, $listingInvalid->fresh()->status);
+            $this->assertNull($listingInvalid->fresh()->sold_at);
+        }
+
+        // 3. Lapak jeda, habis, dan ditutup ditolak
+        foreach (['jeda', 'habis', 'ditutup'] as $invalidLapakStatus) {
+            $lapakInvalid = Lapak::create([
+                'user_id' => $this->sellerA->id,
+                'plan_id' => $this->plan->id,
+                'status' => $invalidLapakStatus,
+                'harga_saat_beli' => 40000,
+                'durasi_hari' => 90,
+                'tc_accepted_at' => $now,
+                'started_at' => $now,
+                'expires_at' => $now->copy()->addDays(30),
+                'paused_at' => $invalidLapakStatus === 'jeda' ? $now : null,
+            ]);
+
+            $listingOnInvalidLapak = Listing::create([
+                'lapak_id' => $lapakInvalid->id,
+                'category_id' => $this->category->id,
+                'brand_id' => $this->brand->id,
+                'judul' => "Laptop Lapak {$invalidLapakStatus}",
+                'model' => 'T480',
+                'prosesor' => 'Core i5',
+                'ram_gb' => 8,
+                'penyimpanan' => '256GB SSD',
+                'gpu_dedicated' => false,
+                'tipe_2in1' => false,
+                'harga' => 4000000,
+                'kondisi' => 'bekas_mulus',
+                'deskripsi' => 'Lapak tidak aktif',
+                'no_wa' => '081234567890',
+                'status' => 'aktif',
+            ]);
+
+            $this->actingAs($this->sellerA)
+                ->post(route('seller.listings.sold', ['listing' => $listingOnInvalidLapak->id]))
+                ->assertStatus(403);
+            $this->assertSame('aktif', $listingOnInvalidLapak->fresh()->status);
+        }
+
+        // 4. Lapak yang tepat mencapai expires_at (expires_at == now) ditolak
+        $lapakExactExpiry = Lapak::create([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'aktif',
+            'harga_saat_beli' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => $now->copy()->subDays(90),
+            'started_at' => $now->copy()->subDays(90),
+            'expires_at' => $now,
+        ]);
+
+        $listingExactExpiry = Listing::create([
+            'lapak_id' => $lapakExactExpiry->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'Laptop Tepat Expired',
+            'model' => 'T480',
+            'prosesor' => 'Core i5',
+            'ram_gb' => 8,
+            'penyimpanan' => '256GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 4000000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Tepat batas waktu',
+            'no_wa' => '081234567890',
+            'status' => 'aktif',
+        ]);
+
+        $this->actingAs($this->sellerA)
+            ->post(route('seller.listings.sold', ['listing' => $listingExactExpiry->id]))
+            ->assertStatus(403);
+        $this->assertSame('aktif', $listingExactExpiry->fresh()->status);
+    }
+
+    /**
+     * Phase 1.1: Penggantian laptop mempertahankan lapak, masa sewa, foto lama, inquiry lama,
+     * tidak membuat transaksi baru, serta menolak listing tersembunyi/lapak habis/ditutup/expired/non-owner.
+     */
+    public function test_replace_laptop_preserves_history_photos_inquiries_and_rejects_hidden_or_invalid_states(): void
+    {
+        $now = now()->startOfSecond();
+        $this->travelTo($now);
+
+        $expectedExpiresAt = $now->copy()->addDays(45);
+
+        $lapak = Lapak::create([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'aktif',
+            'harga_saat_beli' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => $now->copy()->subDays(45),
+            'started_at' => $now->copy()->subDays(45),
+            'expires_at' => $expectedExpiresAt,
+        ]);
+
+        $soldListing = Listing::create([
+            'lapak_id' => $lapak->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'ASUS Zenbook Lama Terjual',
+            'model' => 'UX425',
+            'prosesor' => 'Core i5-1135G7',
+            'ram_gb' => 8,
+            'penyimpanan' => '512GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 6200000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Unit lama sudah laku COD',
+            'no_wa' => '081234567890',
+            'status' => 'terjual',
+            'sold_at' => $now->copy()->subDay(),
+        ]);
+
+        $oldPhotoPath = UploadedFile::fake()->image('old_zenbook.jpg')->store("listing_photos/{$soldListing->id}", 'public');
+        ListingPhoto::create([
+            'listing_id' => $soldListing->id,
+            'path' => (string) $oldPhotoPath,
+        ]);
+
+        $oldInquiry = Inquiry::create([
+            'listing_id' => $soldListing->id,
+            'buyer_id' => $this->sellerB->id,
+            'clicked_at' => $now->copy()->subDays(2),
+        ]);
+
+        $validPayload = [
+            'judul' => 'Dell Latitude 7400 Pengganti',
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'model' => 'Latitude 7400',
+            'prosesor' => 'Core i7-8665U',
+            'ram_gb' => 16,
+            'penyimpanan' => '512GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 5400000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Pengganti mulus baterai awet',
+            'no_wa' => '081234567890',
+            'photos' => [UploadedFile::fake()->image('latitude_baru.jpg')],
+        ];
+
+        // Pengguna lain ditolak (403)
+        $this->actingAs($this->sellerB)
+            ->post(route('seller.listings.replace', ['listing' => $soldListing->id]), $validPayload)
+            ->assertStatus(403);
+
+        $initialLapakCount = Lapak::count();
+        $initialTxCount = Transaction::count();
+
+        // Pemilik berhasil mengganti laptop
+        $response = $this->actingAs($this->sellerA)
+            ->post(route('seller.listings.replace', ['listing' => $soldListing->id]), $validPayload);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('success');
+
+        $lapak->refresh();
+        $this->assertSame($initialLapakCount, Lapak::count());
+        $this->assertSame($initialTxCount, Transaction::count());
+        $this->assertSame(40000, $lapak->harga_saat_beli);
+        $this->assertSame(90, $lapak->durasi_hari);
+        $this->assertTrue($lapak->expires_at->equalTo($expectedExpiresAt));
+
+        // Listing lama, foto lama, dan inquiry lama tetap utuh
+        $this->assertDatabaseHas('listings', [
+            'id' => $soldListing->id,
+            'status' => 'terjual',
+        ]);
+        Storage::disk('public')->assertExists((string) $oldPhotoPath);
+        $this->assertDatabaseHas('inquiries', [
+            'id' => $oldInquiry->id,
+            'listing_id' => $soldListing->id,
+        ]);
+
+        // Skenario penolakan ketika terdapat listing tersembunyi pada lapak (meskipun status lapak masih aktif / inkonsisten)
+        $lapakWithHidden = Lapak::create([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'aktif',
+            'harga_saat_beli' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => $now,
+            'started_at' => $now,
+            'expires_at' => $now->copy()->addDays(30),
+        ]);
+        $hiddenListing = Listing::create([
+            'lapak_id' => $lapakWithHidden->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'Laptop Sedang Tersembunyi',
+            'model' => 'Ideapad 3',
+            'prosesor' => 'Ryzen 3',
+            'ram_gb' => 8,
+            'penyimpanan' => '256GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 3500000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Sedang di-hide',
+            'no_wa' => '081234567890',
+            'status' => 'tersembunyi',
+        ]);
+        $soldAfterHidden = Listing::create([
+            'lapak_id' => $lapakWithHidden->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'Riwayat Terjual di Lapak Sama',
+            'model' => 'Ideapad 3',
+            'prosesor' => 'Ryzen 3',
+            'ram_gb' => 8,
+            'penyimpanan' => '256GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 3500000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Riwayat',
+            'no_wa' => '081234567890',
+            'status' => 'terjual',
+            'sold_at' => $now,
+        ]);
+
+        // Baik mengirim ke listing tersembunyi maupun ke listing terjual pada lapak yang masih punya listing tersembunyi WAJIB ditolak
+        $this->actingAs($this->sellerA)
+            ->post(route('seller.listings.replace', ['listing' => $hiddenListing->id]), [
+                ...$validPayload,
+                'photos' => [UploadedFile::fake()->image('try1.jpg')],
+            ])
+            ->assertStatus(403);
+
+        $this->actingAs($this->sellerA)
+            ->post(route('seller.listings.replace', ['listing' => $soldAfterHidden->id]), [
+                ...$validPayload,
+                'photos' => [UploadedFile::fake()->image('try2.jpg')],
+            ])
+            ->assertStatus(403);
+
+        // Skenario penolakan lapak habis, ditutup, dan tepat expired
+        foreach ([
+            ['status' => 'habis', 'expires_at' => $now->copy()->addDays(10)],
+            ['status' => 'ditutup', 'expires_at' => $now->copy()->addDays(10)],
+            ['status' => 'aktif', 'expires_at' => $now],
+        ] as $case) {
+            $invalidLapak = Lapak::create([
+                'user_id' => $this->sellerA->id,
+                'plan_id' => $this->plan->id,
+                'status' => $case['status'],
+                'harga_saat_beli' => 40000,
+                'durasi_hari' => 90,
+                'tc_accepted_at' => $now->copy()->subDays(90),
+                'started_at' => $now->copy()->subDays(90),
+                'expires_at' => $case['expires_at'],
+            ]);
+
+            $soldOnInvalid = Listing::create([
+                'lapak_id' => $invalidLapak->id,
+                'category_id' => $this->category->id,
+                'brand_id' => $this->brand->id,
+                'judul' => 'Laptop Terjual di Lapak Nonaktif',
+                'model' => 'X280',
+                'prosesor' => 'Core i5',
+                'ram_gb' => 8,
+                'penyimpanan' => '256GB SSD',
+                'gpu_dedicated' => false,
+                'tipe_2in1' => false,
+                'harga' => 3500000,
+                'kondisi' => 'bekas_mulus',
+                'deskripsi' => 'Terjual',
+                'no_wa' => '081234567890',
+                'status' => 'terjual',
+                'sold_at' => $now->copy()->subDay(),
+            ]);
+
+            $this->actingAs($this->sellerA)
+                ->post(route('seller.listings.replace', ['listing' => $soldOnInvalid->id]), [
+                    ...$validPayload,
+                    'photos' => [UploadedFile::fake()->image('try3.jpg')],
+                ])
+                ->assertStatus(403);
+        }
     }
 }

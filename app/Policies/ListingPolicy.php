@@ -21,37 +21,65 @@ class ListingPolicy
 
     /**
      * Tentukan apakah pengguna boleh menandai listing sebagai terjual.
-     * PRD FR-33 & T-19: Hanya pemilik lapak dan listing berstatus 'aktif' yang boleh ditandai terjual.
+     * PRD FR-42 & T-15: Hanya pemilik lapak terverifikasi (tidak suspended),
+     * lapak berstatus 'aktif' dan belum mencapai/melewati expires_at,
+     * serta listing berstatus 'aktif' yang boleh ditandai terjual.
      */
     public function markAsSold(User $user, Listing $listing): bool
     {
-        return $listing->lapak
-            && $listing->lapak->user_id === $user->id
-            && $listing->status === 'aktif';
+        if (! $user->isApproved() || $user->isSuspended()) {
+            return false;
+        }
+
+        $lapak = $listing->lapak;
+        if (! $lapak || (int) $lapak->user_id !== (int) $user->id) {
+            return false;
+        }
+
+        if ($lapak->status !== 'aktif' || $lapak->expires_at->lessThanOrEqualTo(now())) {
+            return false;
+        }
+
+        return $listing->status === 'aktif';
     }
 
     /**
      * Tentukan apakah pengguna boleh mengganti laptop pada lapak ini.
      * PRD FR-38 & T-27, T-28:
-     * - Hanya jika lapak milik user
-     * - Status lapak harus 'aktif' dan belum melewati expires_at
-     * - Listing terakhir di lapak ini harus berstatus 'terjual' (bukan tersembunyi/aktif)
+     * - Hanya pemilik lapak yang disetujui dan tidak suspended
+     * - Status lapak harus 'aktif' dan belum mencapai/melewati expires_at
+     * - Tidak boleh ada listing berstatus 'aktif' atau 'tersembunyi' pada lapak
+     * - Listing terakhir di lapak ini harus listing yang dirujuk dan berstatus 'terjual'
      */
     public function replaceLaptop(User $user, Listing $listing): bool
     {
-        $lapak = $listing->lapak;
-        if (! $lapak || $lapak->user_id !== $user->id) {
+        if (! $user->isApproved() || $user->isSuspended()) {
             return false;
         }
 
-        if ($lapak->status !== 'aktif' || $lapak->expires_at->isPast()) {
+        $lapak = $listing->lapak;
+        if (! $lapak || (int) $lapak->user_id !== (int) $user->id) {
+            return false;
+        }
+
+        if ($lapak->status !== 'aktif' || $lapak->expires_at->lessThanOrEqualTo(now())) {
+            return false;
+        }
+
+        $hasBlockingListing = $lapak->listings()
+            ->whereIn('status', ['aktif', 'tersembunyi'])
+            ->exists();
+
+        if ($hasBlockingListing) {
             return false;
         }
 
         // Ambil listing terbaru pada lapak ini
         $latestListing = $lapak->listings()->latest('id')->first();
 
-        return $latestListing && $latestListing->id === $listing->id && $latestListing->status === 'terjual';
+        return $latestListing !== null
+            && (int) $latestListing->id === (int) $listing->id
+            && $latestListing->status === 'terjual';
     }
 
     /**

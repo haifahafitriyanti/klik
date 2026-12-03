@@ -80,6 +80,7 @@ class RentalCheckoutController extends Controller
         $pricing = $this->pricingService->calculate($plan, $weeks);
 
         // Simpan foto fisik laptop sementara di private storage (FR-20, FR-20a)
+        /** @var list<string> $temporaryPhotos */
         $temporaryPhotos = [];
         if ($request->hasFile('photos')) {
             /** @var list<UploadedFile> $photos */
@@ -87,7 +88,9 @@ class RentalCheckoutController extends Controller
             foreach ($photos as $photo) {
                 // Simpan ke disk 'local' (storage/app/private/temp_listing_photos/{user_id})
                 $path = $photo->store("temp_listing_photos/{$user->id}", 'local');
-                $temporaryPhotos[] = $path;
+                if (is_string($path)) {
+                    $temporaryPhotos[] = $path;
+                }
             }
         }
 
@@ -175,12 +178,31 @@ class RentalCheckoutController extends Controller
         if ($transaction->status === 'pending') {
             // Periksa status terkini ke gateway Midtrans (penting saat pengujian di localhost tanpa webhook publik)
             $gatewayData = $this->midtransService->getTransactionStatus($transaction->order_id);
-            if ($gatewayData && in_array($gatewayData->transaction_status ?? '', ['settlement', 'capture'], true)) {
+            $gatewayStatus = $gatewayData ? (string) ($gatewayData->transaction_status ?? '') : '';
+            $fraudStatus = $gatewayData ? (string) ($gatewayData->fraud_status ?? 'accept') : 'accept';
+            $gatewayGrossAmount = $gatewayData && isset($gatewayData->gross_amount)
+                ? (int) round((float) $gatewayData->gross_amount)
+                : null;
+            $isAmountValid = $gatewayGrossAmount === null || $gatewayGrossAmount === (int) $transaction->jumlah;
+
+            if ($gatewayData && ! $isAmountValid) {
+                Log::warning('Rekonsiliasi halaman transaksi ditolak: gross_amount tidak sesuai.', [
+                    'order_id' => $transaction->order_id,
+                    'gateway_gross_amount' => $gatewayData->gross_amount ?? null,
+                    'local_jumlah' => $transaction->jumlah,
+                ]);
+            }
+
+            if (
+                $gatewayData
+                && in_array($gatewayStatus, ['settlement', 'capture'], true)
+                && $fraudStatus === 'accept'
+                && $isAmountValid
+            ) {
                 $paymentType = (string) ($gatewayData->payment_type ?? 'qris');
-                $gwStatus = (string) ($gatewayData->transaction_status ?? 'settlement');
-                $this->activationService->activate($transaction, $paymentType, $gwStatus);
+                $this->activationService->activate($transaction, $paymentType, $gatewayStatus);
                 $transaction->refresh();
-            } else {
+            } elseif (! $transaction->expires_at->isPast()) {
                 $payload = $transaction->form_payload ?? [];
                 if (! empty($payload['snap_token'])) {
                     $snapToken = (string) $payload['snap_token'];

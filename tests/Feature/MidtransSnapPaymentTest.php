@@ -168,4 +168,131 @@ class MidtransSnapPaymentTest extends TestCase
             'status' => 'pending',
         ]);
     }
+
+    public function test_transaction_show_reconciliation_refuses_activation_when_fraud_status_is_challenge_or_amount_mismatches(): void
+    {
+        $mockMidtrans = Mockery::mock(MidtransService::class);
+        $mockMidtrans->shouldReceive('getTransactionStatus')
+            ->with('KLIK-20261130-CHAL01')
+            ->once()
+            ->andReturn((object) [
+                'transaction_status' => 'capture',
+                'fraud_status' => 'challenge',
+                'gross_amount' => '40000.00',
+                'payment_type' => 'credit_card',
+            ]);
+        $mockMidtrans->shouldReceive('getTransactionStatus')
+            ->with('KLIK-20261130-AMT01')
+            ->once()
+            ->andReturn((object) [
+                'transaction_status' => 'settlement',
+                'fraud_status' => 'accept',
+                'gross_amount' => '10000.00',
+                'payment_type' => 'qris',
+            ]);
+        $mockMidtrans->shouldReceive('createSnapToken')
+            ->twice()
+            ->andReturn('dummy-snap-token-reconcile');
+        $mockMidtrans->shouldReceive('getSnapJsUrl')
+            ->twice()
+            ->andReturn('https://app.sandbox.midtrans.com/snap/snap.js');
+        $mockMidtrans->shouldReceive('getClientKey')
+            ->twice()
+            ->andReturn('SB-Mid-client-dummy');
+        $this->app->instance(MidtransService::class, $mockMidtrans);
+
+        $challengeTx = new Transaction([
+            'order_id' => 'KLIK-20261130-CHAL01',
+            'user_id' => $this->approvedUser->id,
+            'plan_id' => $this->plan->id,
+            'jumlah' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => now(),
+            'expires_at' => now()->addMinutes(30),
+            'form_payload' => [
+                'judul' => 'ThinkPad T480',
+                'harga' => 4500000,
+            ],
+        ]);
+        $challengeTx->status = 'pending';
+        $challengeTx->save();
+
+        $mismatchTx = new Transaction([
+            'order_id' => 'KLIK-20261130-AMT01',
+            'user_id' => $this->approvedUser->id,
+            'plan_id' => $this->plan->id,
+            'jumlah' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => now(),
+            'expires_at' => now()->addMinutes(30),
+            'form_payload' => [
+                'judul' => 'ThinkPad T480',
+                'harga' => 4500000,
+            ],
+        ]);
+        $mismatchTx->status = 'pending';
+        $mismatchTx->save();
+
+        $this->actingAs($this->approvedUser)
+            ->get(route('rental.transaction.show', ['order_id' => $challengeTx->order_id]))
+            ->assertOk();
+
+        $this->actingAs($this->approvedUser)
+            ->get(route('rental.transaction.show', ['order_id' => $mismatchTx->order_id]))
+            ->assertOk();
+
+        $this->assertDatabaseHas('transactions', [
+            'order_id' => 'KLIK-20261130-CHAL01',
+            'status' => 'pending',
+            'lapak_id' => null,
+        ]);
+
+        $this->assertDatabaseHas('transactions', [
+            'order_id' => 'KLIK-20261130-AMT01',
+            'status' => 'pending',
+            'lapak_id' => null,
+        ]);
+    }
+
+    public function test_transaction_show_does_not_generate_snap_token_when_pending_transaction_is_expired(): void
+    {
+        $mockMidtrans = Mockery::mock(MidtransService::class);
+        $mockMidtrans->shouldReceive('getTransactionStatus')
+            ->with('KLIK-20261130-EXP01')
+            ->once()
+            ->andReturnNull();
+        $mockMidtrans->shouldNotReceive('createSnapToken');
+        $mockMidtrans->shouldReceive('getSnapJsUrl')
+            ->once()
+            ->andReturn('https://app.sandbox.midtrans.com/snap/snap.js');
+        $mockMidtrans->shouldReceive('getClientKey')
+            ->once()
+            ->andReturn('SB-Mid-client-dummy');
+        $this->app->instance(MidtransService::class, $mockMidtrans);
+
+        $expiredTx = new Transaction([
+            'order_id' => 'KLIK-20261130-EXP01',
+            'user_id' => $this->approvedUser->id,
+            'plan_id' => $this->plan->id,
+            'jumlah' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => now()->subHour(),
+            'expires_at' => now()->subMinute(),
+            'form_payload' => [
+                'judul' => 'ThinkPad T480',
+                'harga' => 4500000,
+            ],
+        ]);
+        $expiredTx->status = 'pending';
+        $expiredTx->save();
+
+        $response = $this->actingAs($this->approvedUser)
+            ->get(route('rental.transaction.show', ['order_id' => $expiredTx->order_id]));
+
+        $response->assertOk();
+        $response->assertInertia(fn (Assert $page) => $page
+            ->component('Rental/Transaction')
+            ->where('snapToken', null)
+        );
+    }
 }
