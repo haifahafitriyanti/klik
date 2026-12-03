@@ -17,11 +17,11 @@ class UpdateListingRequest extends FormRequest
         /** @var Listing|null $listing */
         $listing = $this->route('listing');
 
-        return $listing !== null && $this->user()?->can('update', $listing);
+        return $listing !== null && ($this->user()?->can('update', $listing) ?? false);
     }
 
     /**
-     * Aturan validasi pembaruan listing (FR-32).
+     * Aturan validasi pembaruan listing (FR-33, FR-52).
      *
      * @return array<string, ValidationRule|array<mixed>|string>
      */
@@ -44,6 +44,8 @@ class UpdateListingRequest extends FormRequest
             'no_wa' => ['required', 'string', 'regex:/^(\+62|62|0)8[1-9][0-9]{6,11}$/'],
             'photos' => ['nullable', 'array', 'max:5'],
             'photos.*' => ['image', 'mimes:jpeg,jpg,png,webp', 'max:2048'],
+            'remove_photo_ids' => ['nullable', 'array', 'max:5'],
+            'remove_photo_ids.*' => ['integer', 'distinct'],
         ];
     }
 }

@@ -2,21 +2,58 @@
 
 namespace App\Policies;
 
+use App\Models\Lapak;
 use App\Models\Listing;
 use App\Models\User;
 use Illuminate\Auth\Access\Response;
+use Illuminate\Support\Carbon;
 
 class ListingPolicy
 {
     /**
      * Tentukan apakah pengguna boleh mengedit listing.
-     * PRD FR-32 & T-15: Penjual A tidak bisa mengedit listing milik penjual B.
-     * Listing tersembunyi boleh diedit oleh pemiliknya, tetapi tidak boleh diaktifkan sendiri (Minggu 8).
+     * PRD FR-33, FR-52 & T-19:
+     * - Hanya pemilik lapak yang disetujui dan tidak suspended (admin tidak otomatis berhak mengedit listing penjual)
+     * - Diizinkan hanya untuk:
+     *   1) Listing 'aktif' pada lapak 'aktif' yang belum mencapai/melewati expires_at (paused_at null)
+     *   2) Listing 'tersembunyi' pada lapak 'jeda' dengan paused_at valid (meskipun expires_at asli telah terlewat)
+     * - Seluruh kombinasi lain (terjual, kedaluwarsa, lapak habis/ditutup, atau status tidak sinkron) ditolak.
      */
     public function update(User $user, Listing $listing): bool
     {
-        // Listing terhubung ke lapak, dan lapak terhubung ke user_id
-        return $listing->lapak && $listing->lapak->user_id === $user->id;
+        if (! $user->isApproved() || $user->isSuspended()) {
+            return false;
+        }
+
+        $lapak = $listing->lapak;
+        if (! $lapak instanceof Lapak || (int) $lapak->user_id !== (int) $user->id) {
+            return false;
+        }
+
+        if ((int) $listing->lapak_id !== (int) $lapak->id) {
+            return false;
+        }
+
+        return $this->isEditableState($listing, $lapak);
+    }
+
+    /**
+     * Evaluasi matriks kombinasi status listing dan lapak yang diizinkan untuk diedit.
+     * Digunakan bersama oleh Policy dan validasi ulang setelah row lock pada Controller.
+     */
+    public function isEditableState(Listing $listing, Lapak $lapak, ?Carbon $now = null): bool
+    {
+        $referenceNow = $now ?? now();
+
+        if ($listing->status === 'aktif' && $lapak->status === 'aktif') {
+            return $lapak->paused_at === null && $lapak->expires_at->greaterThan($referenceNow);
+        }
+
+        if ($listing->status === 'tersembunyi' && $lapak->status === 'jeda') {
+            return $lapak->paused_at !== null && $lapak->paused_at->lessThanOrEqualTo($referenceNow);
+        }
+
+        return false;
     }
 
     /**

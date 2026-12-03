@@ -13,8 +13,10 @@ use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
+use RuntimeException;
 use Tests\TestCase;
 
 class SellerDashboardTest extends TestCase
@@ -910,5 +912,481 @@ class SellerDashboardTest extends TestCase
                 ])
                 ->assertStatus(403);
         }
+    }
+
+    /**
+     * Phase 1.2 (Skenario 1-9 & 17): Matriks otorisasi updateListing berdasarkan akun, kepemilikan,
+     * hak admin, serta seluruh kombinasi status listing dan lapak.
+     */
+    public function test_update_listing_enforces_complete_authorization_and_state_matrix(): void
+    {
+        $now = now()->startOfSecond();
+        $this->travelTo($now);
+
+        $basePayload = [
+            'judul' => 'ThinkPad T480 Spesifikasi Diperbarui',
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'model' => 'T480',
+            'prosesor' => 'Core i5-8350U',
+            'ram_gb' => 16,
+            'penyimpanan' => '512GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'berat_kg' => 1.65,
+            'harga' => 4750000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Kondisi sangat terawat siap pakai kuliah.',
+            'no_wa' => '081234567890',
+        ];
+
+        // 1. Pemilik berhasil mengedit listing aktif pada lapak aktif belum expired
+        $activeLapak = Lapak::create([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'aktif',
+            'harga_saat_beli' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => $now,
+            'started_at' => $now,
+            'expires_at' => $now->copy()->addDays(30),
+            'paused_at' => null,
+        ]);
+
+        $activeListing = Listing::create([
+            'lapak_id' => $activeLapak->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'ThinkPad T480 Awal',
+            'model' => 'T480',
+            'prosesor' => 'Core i5',
+            'ram_gb' => 8,
+            'penyimpanan' => '256GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 4200000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Deskripsi awal',
+            'no_wa' => '081234567890',
+            'status' => 'aktif',
+        ]);
+
+        $this->actingAs($this->sellerA)
+            ->put(route('seller.listings.update', ['listing' => $activeListing->id]), $basePayload)
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertSame('ThinkPad T480 Spesifikasi Diperbarui', $activeListing->fresh()->judul);
+        $this->assertSame(4750000, $activeListing->fresh()->harga);
+
+        // 8. Admin TIDAK otomatis dapat mengedit listing milik penjual lain
+        $admin = User::factory()->admin()->verified()->create(['is_suspended' => false]);
+        $this->assertFalse($admin->can('update', $activeListing));
+        $this->actingAs($admin)
+            ->put(route('seller.listings.update', ['listing' => $activeListing->id]), [
+                ...$basePayload,
+                'judul' => 'Coba Diedit Admin',
+            ])
+            ->assertStatus(403);
+        $this->assertSame('ThinkPad T480 Spesifikasi Diperbarui', $activeListing->fresh()->judul);
+
+        // 9. Pengguna belum disetujui (menunggu / ditolak) atau suspended ditolak oleh Policy & endpoint
+        $pendingSeller = User::factory()->create(['status_verifikasi' => 'menunggu', 'is_suspended' => false]);
+        $pendingLapak = Lapak::factory()->aktif()->create(['user_id' => $pendingSeller->id, 'plan_id' => $this->plan->id]);
+        $pendingListing = Listing::factory()->aktif()->create([
+            'lapak_id' => $pendingLapak->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+        ]);
+        $this->assertFalse($pendingSeller->can('update', $pendingListing));
+        $this->actingAs($pendingSeller)
+            ->put(route('seller.listings.update', ['listing' => $pendingListing->id]), $basePayload)
+            ->assertRedirect(route('verification.status'));
+
+        $suspendedSeller = User::factory()->verified()->suspended()->create();
+        $suspendedLapak = Lapak::factory()->aktif()->create(['user_id' => $suspendedSeller->id, 'plan_id' => $this->plan->id]);
+        $suspendedListing = Listing::factory()->aktif()->create([
+            'lapak_id' => $suspendedLapak->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+        ]);
+        $this->assertFalse($suspendedSeller->can('update', $suspendedListing));
+
+        // 3, 4, 5, 6, 17: Seluruh kombinasi tidak sah wajib ditolak (403)
+        $forbiddenCombinations = [
+            // 3. Listing terjual pada semua status lapak
+            ['listing_status' => 'terjual', 'lapak_status' => 'aktif', 'expires_at' => $now->copy()->addDays(15), 'paused_at' => null],
+            ['listing_status' => 'terjual', 'lapak_status' => 'jeda', 'expires_at' => $now->copy()->addDays(15), 'paused_at' => $now],
+            ['listing_status' => 'terjual', 'lapak_status' => 'habis', 'expires_at' => $now->copy()->subDay(), 'paused_at' => null],
+            ['listing_status' => 'terjual', 'lapak_status' => 'ditutup', 'expires_at' => $now->copy()->addDays(15), 'paused_at' => null],
+            // 4. Listing kedaluwarsa pada semua status lapak
+            ['listing_status' => 'kedaluwarsa', 'lapak_status' => 'aktif', 'expires_at' => $now->copy()->addDays(15), 'paused_at' => null],
+            ['listing_status' => 'kedaluwarsa', 'lapak_status' => 'habis', 'expires_at' => $now->copy()->subDay(), 'paused_at' => null],
+            ['listing_status' => 'kedaluwarsa', 'lapak_status' => 'ditutup', 'expires_at' => $now->copy()->addDays(15), 'paused_at' => null],
+            // 5. Listing aktif pada lapak expired (tepat == now maupun sudah lewat)
+            ['listing_status' => 'aktif', 'lapak_status' => 'aktif', 'expires_at' => $now, 'paused_at' => null],
+            ['listing_status' => 'aktif', 'lapak_status' => 'aktif', 'expires_at' => $now->copy()->subMinute(), 'paused_at' => null],
+            // 6. Lapak habis & ditutup dengan status listing aktif/tersembunyi
+            ['listing_status' => 'aktif', 'lapak_status' => 'habis', 'expires_at' => $now->copy()->subDay(), 'paused_at' => null],
+            ['listing_status' => 'tersembunyi', 'lapak_status' => 'habis', 'expires_at' => $now->copy()->subDay(), 'paused_at' => null],
+            ['listing_status' => 'aktif', 'lapak_status' => 'ditutup', 'expires_at' => $now->copy()->addDays(10), 'paused_at' => null],
+            ['listing_status' => 'tersembunyi', 'lapak_status' => 'ditutup', 'expires_at' => $now->copy()->addDays(10), 'paused_at' => null],
+            // 17. Kombinasi inkonsisten: aktif+jeda, tersembunyi+aktif, jeda tanpa paused_at, aktif dengan paused_at
+            ['listing_status' => 'aktif', 'lapak_status' => 'jeda', 'expires_at' => $now->copy()->addDays(10), 'paused_at' => $now],
+            ['listing_status' => 'tersembunyi', 'lapak_status' => 'aktif', 'expires_at' => $now->copy()->addDays(10), 'paused_at' => null],
+            ['listing_status' => 'tersembunyi', 'lapak_status' => 'jeda', 'expires_at' => $now->copy()->addDays(10), 'paused_at' => null],
+            ['listing_status' => 'aktif', 'lapak_status' => 'aktif', 'expires_at' => $now->copy()->addDays(10), 'paused_at' => $now],
+        ];
+
+        foreach ($forbiddenCombinations as $case) {
+            $lapakCase = Lapak::create([
+                'user_id' => $this->sellerA->id,
+                'plan_id' => $this->plan->id,
+                'status' => $case['lapak_status'],
+                'harga_saat_beli' => 40000,
+                'durasi_hari' => 90,
+                'tc_accepted_at' => $now->copy()->subDays(10),
+                'started_at' => $now->copy()->subDays(10),
+                'expires_at' => $case['expires_at'],
+                'paused_at' => $case['paused_at'],
+            ]);
+
+            $listingCase = Listing::create([
+                'lapak_id' => $lapakCase->id,
+                'category_id' => $this->category->id,
+                'brand_id' => $this->brand->id,
+                'judul' => 'Judul Tidak Boleh Berubah',
+                'model' => 'X280',
+                'prosesor' => 'Core i5',
+                'ram_gb' => 8,
+                'penyimpanan' => '256GB SSD',
+                'gpu_dedicated' => false,
+                'tipe_2in1' => false,
+                'harga' => 3900000,
+                'kondisi' => 'bekas_mulus',
+                'deskripsi' => 'Deskripsi asli',
+                'no_wa' => '081234567890',
+                'status' => $case['listing_status'],
+                'sold_at' => $case['listing_status'] === 'terjual' ? $now->copy()->subHour() : null,
+            ]);
+
+            $this->actingAs($this->sellerA)
+                ->put(route('seller.listings.update', ['listing' => $listingCase->id]), $basePayload)
+                ->assertStatus(403);
+
+            $this->assertSame('Judul Tidak Boleh Berubah', $listingCase->fresh()->judul);
+        }
+    }
+
+    /**
+     * Phase 1.2 (Skenario 2, 10-16, 18-23): Edit listing tersembunyi pada lapak jeda
+     * (termasuk saat expires_at asli telah terlewat) serta proteksi mass assignment.
+     */
+    public function test_hidden_listing_on_paused_lapak_can_be_edited_without_self_restore_or_mass_assignment_leak(): void
+    {
+        $now = now()->startOfSecond();
+        $this->travelTo($now);
+
+        $pausedAt = $now->copy()->subDays(5);
+        // expires_at asli sudah terlewat 2 hari yang lalu selama lapak dibekukan (jeda)
+        $originalExpiresAt = $now->copy()->subDays(2);
+        $originalReminderSentAt = $now->copy()->subDays(6);
+
+        $pausedLapak = Lapak::create([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'jeda',
+            'harga_saat_beli' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => $now->copy()->subDays(92),
+            'started_at' => $now->copy()->subDays(92),
+            'expires_at' => $originalExpiresAt,
+            'paused_at' => $pausedAt,
+            'reminder_sent_at' => $originalReminderSentAt,
+        ]);
+
+        $otherLapak = Lapak::create([
+            'user_id' => $this->sellerB->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'aktif',
+            'harga_saat_beli' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => $now,
+            'started_at' => $now,
+            'expires_at' => $now->copy()->addDays(60),
+        ]);
+
+        $transaction = new Transaction([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'lapak_id' => $pausedLapak->id,
+            'order_id' => 'KLIK-261203-JEDA1',
+            'jumlah' => 40000,
+            'durasi_hari' => 90,
+            'expires_at' => $now->copy()->subDays(92)->addMinutes(30),
+            'tc_accepted_at' => $now->copy()->subDays(92),
+            'paid_at' => $now->copy()->subDays(92),
+        ]);
+        $transaction->status = 'paid';
+        $transaction->save();
+
+        $hiddenListing = Listing::create([
+            'lapak_id' => $pausedLapak->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'Judul Bermasalah Sebelum Perbaikan',
+            'model' => 'Ideapad Gaming 3',
+            'prosesor' => 'Ryzen 5 5600H',
+            'ram_gb' => 8,
+            'penyimpanan' => '512GB SSD',
+            'gpu_dedicated' => true,
+            'tipe_2in1' => false,
+            'harga' => 1, // M5 placeholder sebelum diperbaiki penjual
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Deskripsi sebelum diperbaiki',
+            'no_wa' => '081234567890',
+            'status' => 'tersembunyi',
+            'sold_at' => null,
+        ]);
+
+        // Kirim perbaikan spesifikasi SEKALIGUS payload berbahaya (mass assignment attempt #18-#23)
+        $response = $this->actingAs($this->sellerA)
+            ->put(route('seller.listings.update', ['listing' => $hiddenListing->id]), [
+                'judul' => 'Lenovo Ideapad Gaming 3 RTX 3050 Mulus',
+                'category_id' => $this->category->id,
+                'brand_id' => $this->brand->id,
+                'model' => 'Ideapad Gaming 3',
+                'prosesor' => 'Ryzen 5 5600H',
+                'ram_gb' => 16,
+                'penyimpanan' => '512GB NVMe SSD',
+                'gpu_dedicated' => true,
+                'tipe_2in1' => false,
+                'berat_kg' => 2.25,
+                'harga' => 8500000,
+                'kondisi' => 'bekas_mulus',
+                'deskripsi' => 'Spesifikasi dan harga wajar sudah diperbaiki sesuai arahan moderasi.',
+                'no_wa' => '081298765432',
+                // Percobaan manipulasi atribut terlarang:
+                'status' => 'aktif',
+                'lapak_id' => $otherLapak->id,
+                'user_id' => $this->sellerB->id,
+                'active_lapak_id' => $pausedLapak->id,
+                'sold_at' => $now->toDateTimeString(),
+                'expires_at' => $now->copy()->addYear()->toDateTimeString(),
+                'paused_at' => null,
+                'reminder_sent_at' => null,
+                'harga_saat_beli' => 1000,
+                'durasi_hari' => 365,
+            ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('success');
+
+        $hiddenListing->refresh();
+        $pausedLapak->refresh();
+        $transaction->refresh();
+
+        // Atribut spesifikasi sah berubah
+        $this->assertSame('Lenovo Ideapad Gaming 3 RTX 3050 Mulus', $hiddenListing->judul);
+        $this->assertSame(8500000, $hiddenListing->harga);
+        $this->assertSame(16, $hiddenListing->ram_gb);
+
+        // Seluruh atribut sensitif / moderasi / masa sewa TETAP UTUH (Skenario 10-13, 18-23)
+        $this->assertSame('tersembunyi', $hiddenListing->status);
+        $this->assertSame($pausedLapak->id, $hiddenListing->lapak_id);
+        $this->assertNull($hiddenListing->sold_at);
+        $this->assertSame('jeda', $pausedLapak->status);
+        $this->assertSame($this->sellerA->id, $pausedLapak->user_id);
+        $this->assertNotNull($pausedLapak->paused_at);
+        $this->assertTrue($pausedLapak->paused_at->equalTo($pausedAt));
+        $this->assertTrue($pausedLapak->expires_at->equalTo($originalExpiresAt));
+        $this->assertNotNull($pausedLapak->reminder_sent_at);
+        $this->assertTrue($pausedLapak->reminder_sent_at->equalTo($originalReminderSentAt));
+        $this->assertSame(40000, $pausedLapak->harga_saat_beli);
+        $this->assertSame(90, $pausedLapak->durasi_hari);
+        $this->assertSame('paid', $transaction->status);
+
+        // Skenario 15 & 16: Listing tersembunyi tetap TIDAK tampil di katalog publik & TIDAK bisa dikontak WA
+        $this->get(route('catalog.index'))
+            ->assertOk()
+            ->assertDontSee('Lenovo Ideapad Gaming 3 RTX 3050 Mulus');
+
+        $this->get(route('catalog.show', ['listing' => $hiddenListing->id]))
+            ->assertNotFound();
+
+        $this->actingAs($this->sellerB)
+            ->post(route('catalog.contact', ['listing' => $hiddenListing->id]))
+            ->assertNotFound();
+
+        $this->assertDatabaseCount('inquiries', 0);
+    }
+
+    /**
+     * Phase 1.2 (Skenario 24-28): Keamanan penggantian foto, proteksi foto milik listing lain,
+     * kegagalan validasi tidak menghapus foto lama, rollback DB membersihkan foto baru tanpa menghapus foto lama,
+     * dan berkas yang masih direferensikan database tidak terhapus.
+     */
+    public function test_update_listing_photo_replacement_isolation_and_rollback_safety(): void
+    {
+        $now = now()->startOfSecond();
+        $this->travelTo($now);
+
+        $lapakA = Lapak::create([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'aktif',
+            'harga_saat_beli' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => $now,
+            'started_at' => $now,
+            'expires_at' => $now->copy()->addDays(45),
+        ]);
+
+        $listingA = Listing::create([
+            'lapak_id' => $lapakA->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'ThinkPad X1 Carbon Gen 8',
+            'model' => 'X1 Carbon',
+            'prosesor' => 'Core i7-10510U',
+            'ram_gb' => 16,
+            'penyimpanan' => '512GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 8900000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Kondisi istimewa ringan.',
+            'no_wa' => '081234567890',
+            'status' => 'aktif',
+        ]);
+
+        $oldPathA1 = (string) UploadedFile::fake()->image('old_a1.jpg')->store("listing_photos/{$listingA->id}", 'public');
+        $oldPathShared = (string) UploadedFile::fake()->image('shared_ref.jpg')->store("listing_photos/{$listingA->id}", 'public');
+
+        $photoA1 = ListingPhoto::create(['listing_id' => $listingA->id, 'path' => $oldPathA1]);
+        $photoAShared = ListingPhoto::create(['listing_id' => $listingA->id, 'path' => $oldPathShared]);
+
+        // Buat listing lain (milik Seller B) yang memiliki foto sendiri + 1 referensi ke path bersama untuk uji Skenario 25 & 28
+        $lapakB = Lapak::create([
+            'user_id' => $this->sellerB->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'aktif',
+            'harga_saat_beli' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => $now,
+            'started_at' => $now,
+            'expires_at' => $now->copy()->addDays(45),
+        ]);
+        $listingB = Listing::create([
+            'lapak_id' => $lapakB->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'MacBook Pro Milik Seller B',
+            'model' => 'A2338',
+            'prosesor' => 'Apple M1',
+            'ram_gb' => 8,
+            'penyimpanan' => '256GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 11500000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Milik Seller B.',
+            'no_wa' => '081299998888',
+            'status' => 'aktif',
+        ]);
+        $foreignPathB = (string) UploadedFile::fake()->image('foreign_b.jpg')->store("listing_photos/{$listingB->id}", 'public');
+        $foreignPhotoB = ListingPhoto::create(['listing_id' => $listingB->id, 'path' => $foreignPathB]);
+        ListingPhoto::create(['listing_id' => $listingB->id, 'path' => $oldPathShared]);
+
+        $validSpecPayload = [
+            'judul' => 'ThinkPad X1 Carbon Gen 8 Updated',
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'model' => 'X1 Carbon',
+            'prosesor' => 'Core i7-10510U',
+            'ram_gb' => 16,
+            'penyimpanan' => '512GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 8800000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Kondisi istimewa ringan siap COD.',
+            'no_wa' => '081234567890',
+        ];
+
+        // Skenario 26: Kegagalan validasi TIDAK menghapus foto lama
+        $this->actingAs($this->sellerA)
+            ->from(route('dashboard'))
+            ->put(route('seller.listings.update', ['listing' => $listingA->id]), [
+                ...$validSpecPayload,
+                'judul' => 'Abc', // gagal min:5
+                'photos' => [UploadedFile::fake()->image('should_not_apply.jpg')],
+            ])
+            ->assertRedirect(route('dashboard'))
+            ->assertSessionHasErrors('judul');
+
+        $this->assertDatabaseHas('listing_photos', ['id' => $photoA1->id]);
+        Storage::disk('public')->assertExists($oldPathA1);
+
+        // Skenario 25: Foto milik listing lain TIDAK dapat dihapus melalui manipulasi remove_photo_ids
+        $this->actingAs($this->sellerA)
+            ->from(route('dashboard'))
+            ->put(route('seller.listings.update', ['listing' => $listingA->id]), [
+                ...$validSpecPayload,
+                'remove_photo_ids' => [$foreignPhotoB->id],
+            ])
+            ->assertRedirect(route('dashboard'))
+            ->assertSessionHasErrors('remove_photo_ids');
+
+        $this->assertDatabaseHas('listing_photos', ['id' => $foreignPhotoB->id]);
+        Storage::disk('public')->assertExists($foreignPathB);
+
+        // Skenario 27: Rollback database membersihkan berkas foto baru tanpa menghapus foto lama
+        $filesBeforeRollback = Storage::disk('public')->allFiles("listing_photos/{$listingA->id}");
+        Event::listen('eloquent.creating: '.ListingPhoto::class, function (): void {
+            throw new RuntimeException('Simulasi kegagalan DB saat insert foto baru');
+        });
+
+        try {
+            $this->actingAs($this->sellerA)
+                ->put(route('seller.listings.update', ['listing' => $listingA->id]), [
+                    ...$validSpecPayload,
+                    'judul' => 'Judul Harus Ikut Rollback',
+                    'photos' => [UploadedFile::fake()->image('orphan_candidate.jpg')],
+                ]);
+        } finally {
+            Event::forget('eloquent.creating: '.ListingPhoto::class);
+        }
+
+        // Pastikan judul tidak berubah, foto lama tetap ada di DB & disk, dan tidak ada file baru orphan tertinggal
+        $this->assertSame('ThinkPad X1 Carbon Gen 8', $listingA->fresh()->judul);
+        $this->assertDatabaseHas('listing_photos', ['id' => $photoA1->id]);
+        $this->assertDatabaseHas('listing_photos', ['id' => $photoAShared->id]);
+        Storage::disk('public')->assertExists($oldPathA1);
+        Storage::disk('public')->assertExists($oldPathShared);
+        $this->assertSame($filesBeforeRollback, Storage::disk('public')->allFiles("listing_photos/{$listingA->id}"));
+
+        // Skenario 24 & 28: Penggantian foto berhasil; foto lama tak ber-referensi dihapus,
+        // sedangkan file yang masih direferensikan database ($oldPathShared) TETAP TERSEDIA
+        $replaceResp = $this->actingAs($this->sellerA)
+            ->put(route('seller.listings.update', ['listing' => $listingA->id]), [
+                ...$validSpecPayload,
+                'photos' => [UploadedFile::fake()->image('fresh_carbon.jpg')],
+            ]);
+
+        $replaceResp->assertRedirect();
+        $replaceResp->assertSessionHas('success');
+
+        $this->assertDatabaseMissing('listing_photos', ['id' => $photoA1->id]);
+        $this->assertDatabaseMissing('listing_photos', ['id' => $photoAShared->id]);
+        Storage::disk('public')->assertMissing($oldPathA1);
+        // Skenario 28: $oldPathShared masih direferensikan oleh listingB -> TIDAK boleh terhapus
+        Storage::disk('public')->assertExists($oldPathShared);
+        Storage::disk('public')->assertExists($foreignPathB);
+
+        $newPhotosA = ListingPhoto::query()->where('listing_id', $listingA->id)->get();
+        $this->assertCount(1, $newPhotosA);
+        Storage::disk('public')->assertExists($newPhotosA->first()->path);
+        $this->assertNotNull($newPhotosA->first()->publicUrl());
     }
 }

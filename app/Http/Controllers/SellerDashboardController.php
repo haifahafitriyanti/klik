@@ -9,6 +9,7 @@ use App\Models\Category;
 use App\Models\Lapak;
 use App\Models\Listing;
 use App\Models\ListingPhoto;
+use App\Policies\ListingPolicy;
 use DomainException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
@@ -18,7 +19,9 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use RuntimeException;
@@ -89,42 +92,173 @@ class SellerDashboardController extends Controller
     }
 
     /**
-     * Edit listing milik sendiri (FR-32).
+     * Edit listing milik sendiri (FR-33, FR-52).
+     * Berjalan dalam DB::transaction dengan urutan row lock kanonik Lapak -> Listing.
+     * Menjaga status listing/lapak, kepemilikan, masa sewa, dan keamanan berkas foto.
      */
     public function updateListing(UpdateListingRequest $request, Listing $listing): RedirectResponse
     {
-        $validated = $request->validated();
-
-        $listing->update([
-            'judul' => $validated['judul'],
-            'category_id' => (int) $validated['category_id'],
-            'brand_id' => (int) $validated['brand_id'],
-            'model' => $validated['model'],
-            'prosesor' => $validated['prosesor'],
-            'ram_gb' => (int) $validated['ram_gb'],
-            'penyimpanan' => $validated['penyimpanan'],
-            'gpu_dedicated' => (bool) $validated['gpu_dedicated'],
-            'tipe_2in1' => (bool) $validated['tipe_2in1'],
-            'berat_kg' => isset($validated['berat_kg']) ? (float) $validated['berat_kg'] : null,
-            'kondisi' => $validated['kondisi'],
-            'harga' => (int) $validated['harga'],
-            'deskripsi' => $validated['deskripsi'],
-            'no_wa' => $validated['no_wa'],
-            'terakhir_dikonfirmasi' => Carbon::now(),
-        ]);
-
-        // Simpan foto tambahan baru jika diunggah
-        if ($request->hasFile('photos')) {
-            /** @var list<UploadedFile> $photos */
-            $photos = $request->file('photos');
-            foreach ($photos as $photo) {
-                $path = $photo->store("listing_photos/{$listing->id}", 'public');
-                ListingPhoto::create([
-                    'listing_id' => $listing->id,
-                    'path' => $path,
-                ]);
-            }
+        $user = $request->user();
+        if (! $user) {
+            abort(403);
         }
+
+        $validated = $request->validated();
+        $policy = app(ListingPolicy::class);
+
+        /** @var list<string> $storedPhotoPaths */
+        $storedPhotoPaths = [];
+        /** @var list<string> $oldPhotoPathsToDeleteAfterCommit */
+        $oldPhotoPathsToDeleteAfterCommit = [];
+
+        try {
+            DB::transaction(function () use (
+                $user,
+                $listing,
+                $validated,
+                $request,
+                $policy,
+                &$storedPhotoPaths,
+                &$oldPhotoPathsToDeleteAfterCommit
+            ): void {
+                $now = Carbon::now();
+
+                /** @var Lapak|null $lockedLapak */
+                $lockedLapak = Lapak::query()
+                    ->where('id', $listing->lapak_id)
+                    ->lockForUpdate()
+                    ->first();
+
+                /** @var Listing|null $lockedListing */
+                $lockedListing = Listing::query()
+                    ->where('id', $listing->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (
+                    ! $lockedLapak instanceof Lapak
+                    || ! $lockedListing instanceof Listing
+                    || (int) $lockedLapak->user_id !== (int) $user->id
+                    || (int) $lockedListing->lapak_id !== (int) $lockedLapak->id
+                    || ! $user->isApproved()
+                    || $user->isSuspended()
+                ) {
+                    throw new AuthorizationException('Anda tidak berhak mengedit listing ini.');
+                }
+
+                if (! $policy->isEditableState($lockedListing, $lockedLapak, $now)) {
+                    throw new DomainException('Listing ini tidak dapat diperbarui karena status listing atau masa berlaku lapak sudah tidak memenuhi syarat.');
+                }
+
+                // Daftar atribut eksplisit yang boleh diperbarui (status, lapak_id, sold_at, dll. tidak pernah disentuh)
+                $lockedListing->update([
+                    'judul' => $validated['judul'],
+                    'category_id' => (int) $validated['category_id'],
+                    'brand_id' => (int) $validated['brand_id'],
+                    'model' => $validated['model'],
+                    'prosesor' => $validated['prosesor'],
+                    'ram_gb' => (int) $validated['ram_gb'],
+                    'penyimpanan' => $validated['penyimpanan'],
+                    'gpu_dedicated' => (bool) $validated['gpu_dedicated'],
+                    'tipe_2in1' => (bool) $validated['tipe_2in1'],
+                    'berat_kg' => isset($validated['berat_kg']) ? (float) $validated['berat_kg'] : null,
+                    'kondisi' => $validated['kondisi'],
+                    'harga' => (int) $validated['harga'],
+                    'deskripsi' => $validated['deskripsi'],
+                    'no_wa' => $validated['no_wa'],
+                    'terakhir_dikonfirmasi' => $now,
+                ]);
+
+                /** @var list<int> $removePhotoIds */
+                $removePhotoIds = array_values(array_map('intval', (array) ($validated['remove_photo_ids'] ?? [])));
+                $hasNewPhotos = $request->hasFile('photos');
+                /** @var list<UploadedFile> $newPhotos */
+                $newPhotos = $hasNewPhotos ? (array) $request->file('photos') : [];
+
+                if ($removePhotoIds !== [] || $newPhotos !== []) {
+                    $existingPhotos = ListingPhoto::query()
+                        ->where('listing_id', $lockedListing->id)
+                        ->lockForUpdate()
+                        ->get();
+
+                    if ($removePhotoIds !== []) {
+                        $ownedPhotoMap = $existingPhotos->keyBy('id');
+                        foreach ($removePhotoIds as $photoId) {
+                            if (! $ownedPhotoMap->has($photoId)) {
+                                throw ValidationException::withMessages([
+                                    'remove_photo_ids' => 'Terdapat foto yang tidak valid atau bukan milik listing ini.',
+                                ]);
+                            }
+                        }
+
+                        $remainingCount = $existingPhotos->count() - count($removePhotoIds) + count($newPhotos);
+                        if ($existingPhotos->isNotEmpty() && $remainingCount < 1) {
+                            throw ValidationException::withMessages([
+                                'photos' => 'Listing harus memiliki minimal 1 foto.',
+                            ]);
+                        }
+                        if ($remainingCount > 5) {
+                            throw ValidationException::withMessages([
+                                'photos' => 'Jumlah total foto listing maksimal 5 berkas.',
+                            ]);
+                        }
+
+                        $photosToRemove = $existingPhotos->whereIn('id', $removePhotoIds);
+                        foreach ($photosToRemove as $oldPhoto) {
+                            $oldPhotoPathsToDeleteAfterCommit[] = $oldPhoto->path;
+                        }
+
+                        ListingPhoto::query()
+                            ->where('listing_id', $lockedListing->id)
+                            ->whereIn('id', $removePhotoIds)
+                            ->delete();
+                    } elseif ($newPhotos !== []) {
+                        // Mode penggantian foto listing ketika foto baru diunggah tanpa remove_photo_ids
+                        foreach ($existingPhotos as $oldPhoto) {
+                            $oldPhotoPathsToDeleteAfterCommit[] = $oldPhoto->path;
+                        }
+
+                        if ($existingPhotos->isNotEmpty()) {
+                            ListingPhoto::query()
+                                ->where('listing_id', $lockedListing->id)
+                                ->delete();
+                        }
+                    }
+
+                    foreach ($newPhotos as $photo) {
+                        $path = $photo->store("listing_photos/{$lockedListing->id}", 'public');
+                        if (! is_string($path)) {
+                            throw new RuntimeException('Gagal menyimpan berkas foto listing baru.');
+                        }
+                        $storedPhotoPaths[] = $path;
+
+                        ListingPhoto::create([
+                            'listing_id' => $lockedListing->id,
+                            'path' => $path,
+                        ]);
+                    }
+                }
+            });
+        } catch (ValidationException $e) {
+            $this->cleanupUploadedListingPhotos($storedPhotoPaths, $listing->id);
+
+            throw $e;
+        } catch (AuthorizationException $e) {
+            $this->cleanupUploadedListingPhotos($storedPhotoPaths, $listing->id);
+
+            throw $e;
+        } catch (DomainException $e) {
+            $this->cleanupUploadedListingPhotos($storedPhotoPaths, $listing->id);
+
+            return redirect()->back()->with('error', $e->getMessage());
+        } catch (Throwable $e) {
+            $this->cleanupUploadedListingPhotos($storedPhotoPaths, $listing->id);
+
+            throw $e;
+        }
+
+        // Hapus berkas fisik foto lama HANYA setelah transaksi DB berhasil commit & sudah tidak direferensikan
+        $this->deleteUnreferencedListingPhotoFiles($oldPhotoPathsToDeleteAfterCommit, $listing->id);
 
         return redirect()->back()->with('success', 'Spesifikasi listing laptop berhasil diperbarui.');
     }
@@ -335,10 +469,54 @@ class SellerDashboardController extends Controller
      *
      * @param  list<string>  $paths
      */
-    protected function cleanupUploadedListingPhotos(array $paths): void
+    protected function cleanupUploadedListingPhotos(array $paths, ?int $listingId = null): void
     {
-        if ($paths !== []) {
+        if ($paths === []) {
+            return;
+        }
+
+        try {
             Storage::disk('public')->delete($paths);
+        } catch (Throwable) {
+            Log::warning('Gagal membersihkan berkas foto listing baru setelah transaksi dibatalkan.', [
+                'listing_id' => $listingId,
+                'count' => count($paths),
+            ]);
+        }
+    }
+
+    /**
+     * Hapus berkas fisik foto lama milik listing setelah commit berhasil,
+     * hanya jika path aman dan sudah tidak direferensikan oleh baris listing_photos mana pun.
+     *
+     * @param  list<string>  $paths
+     */
+    protected function deleteUnreferencedListingPhotoFiles(array $paths, int $listingId): void
+    {
+        $expectedPrefix = "listing_photos/{$listingId}/";
+
+        foreach (array_unique($paths) as $rawPath) {
+            $normalized = ltrim(trim($rawPath), '/');
+
+            if (
+                $normalized === ''
+                || str_contains($normalized, '..')
+                || ! str_starts_with($normalized, $expectedPrefix)
+            ) {
+                continue;
+            }
+
+            if (ListingPhoto::query()->where('path', $rawPath)->orWhere('path', $normalized)->exists()) {
+                continue;
+            }
+
+            try {
+                Storage::disk('public')->delete($normalized);
+            } catch (Throwable) {
+                Log::warning('Gagal menghapus berkas foto listing lama pasca commit.', [
+                    'listing_id' => $listingId,
+                ]);
+            }
         }
     }
 
