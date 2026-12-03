@@ -13,6 +13,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -1388,5 +1389,228 @@ class SellerDashboardTest extends TestCase
         $this->assertCount(1, $newPhotosA);
         Storage::disk('public')->assertExists($newPhotosA->first()->path);
         $this->assertNotNull($newPhotosA->first()->publicUrl());
+    }
+
+    /**
+     * Phase 1.3 (Skenario 1-9): Dashboard Penjual menampilkan inquiries_count secara akurat,
+     * melindungi identitas pembeli, mengisolasi antar-penjual, serta memisahkan histori klik saat ganti laptop.
+     */
+    public function test_dashboard_displays_inquiries_count_accurately_with_privacy_and_replacement_isolation(): void
+    {
+        $now = now()->startOfSecond();
+        $this->travelTo($now);
+
+        $buyerOne = User::factory()->verified()->create([
+            'name' => 'Pembeli Rahasia Satu',
+            'nim' => '2201092071',
+            'email' => 'pembeli.rahasia.1@klik.test',
+            'is_suspended' => false,
+        ]);
+        $buyerTwo = User::factory()->verified()->create([
+            'name' => 'Pembeli Rahasia Dua',
+            'nim' => '2201092072',
+            'email' => 'pembeli.rahasia.2@klik.test',
+            'is_suspended' => false,
+        ]);
+        $pendingUser = User::factory()->create([
+            'status_verifikasi' => 'menunggu',
+            'is_suspended' => false,
+        ]);
+
+        // Lapak & listing milik Seller A (awal: 0 klik)
+        $lapakA = Lapak::create([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'aktif',
+            'harga_saat_beli' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => $now,
+            'started_at' => $now,
+            'expires_at' => $now->copy()->addDays(60),
+        ]);
+
+        $listingA = Listing::create([
+            'lapak_id' => $lapakA->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'ThinkPad T490 Milik Seller A',
+            'model' => 'T490',
+            'prosesor' => 'Core i5-8265U',
+            'ram_gb' => 16,
+            'penyimpanan' => '512GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 4800000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Laptop siap COD kampus PNP.',
+            'no_wa' => '081234567890',
+            'status' => 'aktif',
+        ]);
+
+        // Lapak & listing milik Seller B dengan 5 inquiry (tidak boleh bocor ke Dashboard Seller A)
+        $lapakB = Lapak::create([
+            'user_id' => $this->sellerB->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'aktif',
+            'harga_saat_beli' => 40000,
+            'durasi_hari' => 90,
+            'tc_accepted_at' => $now,
+            'started_at' => $now,
+            'expires_at' => $now->copy()->addDays(60),
+        ]);
+        $listingB = Listing::create([
+            'lapak_id' => $lapakB->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'ASUS VivoBook Milik Seller B',
+            'model' => 'A416',
+            'prosesor' => 'Core i3',
+            'ram_gb' => 8,
+            'penyimpanan' => '256GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 3600000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Milik Seller B.',
+            'no_wa' => '081299998888',
+            'status' => 'aktif',
+        ]);
+        for ($i = 0; $i < 5; $i++) {
+            Inquiry::create([
+                'listing_id' => $listingB->id,
+                'buyer_id' => $buyerOne->id,
+                'clicked_at' => $now,
+            ]);
+        }
+
+        // Skenario 1, 2, 6: Tanpa inquiry pada listingA -> nilai 0, dan tidak memuat lapak/listing Seller B
+        $this->actingAs($this->sellerA)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertDontSee('ASUS VivoBook Milik Seller B')
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard')
+                ->has('lapaks', 1)
+                ->where('lapaks.0.id', $lapakA->id)
+                ->where('lapaks.0.active_listing.id', $listingA->id)
+                ->where('lapaks.0.active_listing.inquiries_count', 0)
+                ->missing('lapaks.0.active_listing.inquiries')
+            );
+
+        // Skenario 5: Klik yang ditolak (guest, unverified, pemilik sendiri) TIDAK menambah inquiries_count
+        auth()->guard('web')->logout();
+        $this->post(route('catalog.contact', $listingA->id))->assertRedirect(route('login'));
+        $this->actingAs($pendingUser)->post(route('catalog.contact', $listingA->id))->assertRedirect(route('verification.status'));
+        $this->actingAs($this->sellerA)->post(route('catalog.contact', $listingA->id))->assertForbidden();
+
+        // Skenario 3 & 4: Klik WhatsApp valid meningkatkan jumlah klik (termasuk klik berulang pembeli yang sama: 2x buyerOne + 1x buyerTwo = 3 klik)
+        $this->actingAs($buyerOne)->post(route('catalog.contact', $listingA->id))->assertRedirect();
+        $this->actingAs($buyerOne)->post(route('catalog.contact', $listingA->id))->assertRedirect();
+        $this->actingAs($buyerTwo)->post(route('catalog.contact', $listingA->id))->assertRedirect();
+
+        // Skenario 7: Props hanya berisi angka agregat inquiries_count = 3, tanpa mengekspos nama/NIM/email/objek pembeli
+        $dashboardAfterClicks = $this->actingAs($this->sellerA)->get(route('dashboard'));
+        $dashboardAfterClicks->assertOk();
+        $dashboardAfterClicks->assertDontSee('Pembeli Rahasia Satu');
+        $dashboardAfterClicks->assertDontSee('Pembeli Rahasia Dua');
+        $dashboardAfterClicks->assertDontSee('2201092071');
+        $dashboardAfterClicks->assertDontSee('2201092072');
+        $dashboardAfterClicks->assertDontSee('pembeli.rahasia.1@klik.test');
+        $dashboardAfterClicks->assertInertia(fn (Assert $page) => $page
+            ->where('lapaks.0.active_listing.inquiries_count', 3)
+            ->missing('lapaks.0.active_listing.inquiries')
+        );
+
+        // Skenario 8 & 9: Tandai terjual lalu ganti laptop -> histori klik (3) tetap di listing lama, listing pengganti baru mulai dari 0
+        $this->actingAs($this->sellerA)
+            ->post(route('seller.listings.sold', ['listing' => $listingA->id]))
+            ->assertRedirect();
+
+        $this->actingAs($this->sellerA)
+            ->post(route('seller.listings.replace', ['listing' => $listingA->id]), [
+                'judul' => 'Lenovo Legion Pengganti Baru',
+                'category_id' => $this->category->id,
+                'brand_id' => $this->brand->id,
+                'model' => 'Legion 5',
+                'prosesor' => 'Ryzen 7 5800H',
+                'ram_gb' => 16,
+                'penyimpanan' => '512GB NVMe',
+                'gpu_dedicated' => true,
+                'tipe_2in1' => false,
+                'harga' => 9500000,
+                'kondisi' => 'bekas_mulus',
+                'deskripsi' => 'Laptop pengganti siap pakai.',
+                'no_wa' => '081234567890',
+                'photos' => [UploadedFile::fake()->image('legion_replacement.jpg')],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->actingAs($this->sellerA)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('lapaks.0.active_listing.judul', 'Lenovo Legion Pengganti Baru')
+                ->where('lapaks.0.active_listing.inquiries_count', 0)
+                ->missing('lapaks.0.active_listing.inquiries')
+                ->has('lapaks.0.history_listings', 1)
+                ->where('lapaks.0.history_listings.0.id', $listingA->id)
+                ->where('lapaks.0.history_listings.0.inquiries_count', 3)
+                ->missing('lapaks.0.history_listings.0.inquiries')
+            );
+    }
+
+    /**
+     * Phase 1.3: Agregasi withCount('inquiries') pada Dashboard Penjual bebas dari N+1 query.
+     */
+    public function test_dashboard_inquiries_count_avoids_n_plus_one_queries(): void
+    {
+        $now = now()->startOfSecond();
+        $buyer = User::factory()->verified()->create(['is_suspended' => false]);
+
+        $lapak1 = Lapak::factory()->aktif()->create(['user_id' => $this->sellerA->id, 'plan_id' => $this->plan->id]);
+        $l1 = Listing::factory()->aktif()->create([
+            'lapak_id' => $lapak1->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+        ]);
+        Inquiry::create(['listing_id' => $l1->id, 'buyer_id' => $buyer->id, 'clicked_at' => $now]);
+
+        // Warm cache lock ProcessTimeEventsOnDashboard agar pengukuran murni membandingkan query dashboard
+        $this->actingAs($this->sellerA)->get(route('dashboard'))->assertOk();
+
+        // Ukur jumlah query saat 1 lapak & 1 listing
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->actingAs($this->sellerA)->get(route('dashboard'))->assertOk();
+        $queriesWithOneListing = count(DB::getQueryLog());
+
+        // Tambah 2 lapak baru dengan total 5 listing tambahan & banyak inquiry
+        for ($k = 0; $k < 2; $k++) {
+            $extraLapak = Lapak::factory()->aktif()->create(['user_id' => $this->sellerA->id, 'plan_id' => $this->plan->id]);
+            $soldHist = Listing::factory()->terjual()->create([
+                'lapak_id' => $extraLapak->id,
+                'category_id' => $this->category->id,
+                'brand_id' => $this->brand->id,
+            ]);
+            $activeCur = Listing::factory()->aktif()->create([
+                'lapak_id' => $extraLapak->id,
+                'category_id' => $this->category->id,
+                'brand_id' => $this->brand->id,
+            ]);
+
+            for ($c = 0; $c < 3; $c++) {
+                Inquiry::create(['listing_id' => $soldHist->id, 'buyer_id' => $buyer->id, 'clicked_at' => $now]);
+                Inquiry::create(['listing_id' => $activeCur->id, 'buyer_id' => $buyer->id, 'clicked_at' => $now]);
+            }
+        }
+
+        DB::flushQueryLog();
+        $this->get(route('dashboard'))->assertOk();
+        $queriesWithSixListings = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        // Jumlah query harus identik (konstan, tidak bertambah seiring bertambahnya listing/inquiry)
+        $this->assertSame($queriesWithOneListing, $queriesWithSixListings);
     }
 }

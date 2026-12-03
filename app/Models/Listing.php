@@ -32,6 +32,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $created_at
  * @property Carbon|null $terakhir_dikonfirmasi
  * @property int|null $active_lapak_id
+ * @property-read int|null $inquiries_count
  */
 class Listing extends Model
 {

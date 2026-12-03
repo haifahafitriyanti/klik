@@ -31,6 +31,7 @@ interface ListingData {
     deskripsi: string;
     no_wa: string;
     status: string;
+    inquiries_count: number;
     sold_at: string | null;
     created_at: string | null;
     photos: PhotoData[];
@@ -532,6 +533,17 @@ const markAsSold = (listing: ListingData) => {
                                         <p class="text-sm font-extrabold text-[#00EFA5] font-mono mt-0.5">
                                             {{ lapak.active_listing.harga_formatted }}
                                         </p>
+                                        <div class="mt-2 space-y-0.5">
+                                            <div class="inline-flex items-center gap-1.5 text-xs font-semibold text-white/90">
+                                                <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 text-[#00EFA5] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+                                                </svg>
+                                                <span>Jumlah Klik WhatsApp: <strong class="font-mono text-[#00EFA5]">{{ lapak.active_listing.inquiries_count ?? 0 }}</strong></span>
+                                            </div>
+                                            <p class="text-[11px] text-[#A4AEBB]">
+                                                Jumlah klik kontak WhatsApp pada listing ini, bukan jumlah transaksi berhasil.
+                                            </p>
+                                        </div>
                                     </div>
                                 </div>
 
@@ -585,7 +597,7 @@ const markAsSold = (listing: ListingData) => {
                                             <span class="text-xs font-bold text-white">{{ hist.judul }}</span>
                                         </div>
                                         <p class="text-[11px] text-[#A4AEBB] mt-1">
-                                            Harga: {{ hist.harga_formatted }} &bull; Terjual: {{ hist.sold_at ? new Date(hist.sold_at).toLocaleDateString('id-ID') : '-' }}
+                                            Harga: {{ hist.harga_formatted }} &bull; Terjual: {{ hist.sold_at ? new Date(hist.sold_at).toLocaleDateString('id-ID') : '-' }} &bull; Jumlah Klik WhatsApp: <span class="font-mono font-semibold text-white/85">{{ hist.inquiries_count ?? 0 }}</span>
                                         </p>
                                     </div>
 

@@ -44,6 +44,7 @@ class SellerDashboardController extends Controller
                 'plan:id,nama,durasi_hari',
                 'listings' => function ($query) {
                     $query->with(['category:id,nama', 'brand:id,nama', 'photos:id,listing_id,path'])
+                        ->withCount('inquiries')
                         ->latest('id');
                 },
             ])
@@ -566,6 +567,7 @@ class SellerDashboardController extends Controller
             'deskripsi' => $listing->deskripsi,
             'no_wa' => $listing->no_wa,
             'status' => $listing->status,
+            'inquiries_count' => (int) ($listing->inquiries_count ?? 0),
             'sold_at' => $listing->sold_at?->toISOString(),
             'created_at' => $listing->created_at?->toISOString(),
             'photos' => $listing->photos
