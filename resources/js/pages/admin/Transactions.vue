@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { Head, Link, router } from '@inertiajs/vue3';
+import { Head, router } from '@inertiajs/vue3';
 import { ref } from 'vue';
+import AdminSidebar from '@/components/admin/AdminSidebar.vue';
 
 interface TransactionItem {
     id: number;
@@ -64,32 +65,8 @@ const applyFilters = () => {
 <template>
     <Head title="Admin - Daftar Transaksi KLiK" />
 
-    <div class="min-h-screen bg-[#0B1019] text-[#FFFFFF] flex">
-        <!-- Sidebar Admin -->
-        <aside class="w-64 border-r border-[#293443] bg-[#141D2A] p-6 flex flex-col justify-between shrink-0">
-            <div>
-                <div class="text-2xl font-black text-white tracking-wider mb-8">
-                    KL<span class="text-[#00EFA5]">i</span>K <span class="text-xs text-[#00EFA5] font-mono">ADMIN</span>
-                </div>
-                <nav class="space-y-2">
-                    <Link href="/admin" class="flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-semibold text-[#A7B1C0] hover:text-white hover:bg-white/5 transition">
-                        Validasi Akun
-                    </Link>
-                    <Link href="/admin/transaksi" class="flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-bold bg-[#00EFA5]/15 text-[#00EFA5] border border-[#00EFA5]/30">
-                        Transaksi (FR-64)
-                    </Link>
-                    <Link href="/admin/paket" class="flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-semibold text-[#A7B1C0] hover:text-white hover:bg-white/5 transition">
-                        Kelola Paket (FR-63)
-                    </Link>
-                    <Link href="/admin/kategori-merek" class="flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-semibold text-[#A7B1C0] hover:text-white hover:bg-white/5 transition">
-                        Kategori & Merek (FR-65)
-                    </Link>
-                </nav>
-            </div>
-            <div>
-                <Link href="/dashboard" class="text-xs text-[#A7B1C0] hover:underline">Kembali ke Dashboard Penjual</Link>
-            </div>
-        </aside>
+    <div class="min-h-screen bg-[#0B1019] text-[#FFFFFF] flex flex-col lg:flex-row">
+        <AdminSidebar active-page="transactions" />
 
         <!-- Main Content -->
         <main class="grow p-8 overflow-y-auto">

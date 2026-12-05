@@ -70,7 +70,7 @@ class AdminManagementController extends Controller
                 ];
             });
 
-        return Inertia::render('Admin/Transactions', [
+        return Inertia::render('admin/Transactions', [
             'transactions' => $transactions,
             'filters' => [
                 'status' => $statusFilter,
@@ -93,7 +93,7 @@ class AdminManagementController extends Controller
     {
         $plans = Plan::query()->orderBy('id')->get();
 
-        return Inertia::render('Admin/Plans', [
+        return Inertia::render('admin/Plans', [
             'plans' => $plans,
         ]);
     }
@@ -132,7 +132,7 @@ class AdminManagementController extends Controller
             ->orderBy('nama')
             ->get();
 
-        return Inertia::render('Admin/CategoriesBrands', [
+        return Inertia::render('admin/CategoriesBrands', [
             'categories' => $categories,
             'brands' => $brands,
         ]);

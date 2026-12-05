@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\AdminManagementController;
+use App\Http\Controllers\Admin\AdminModerationController;
 use App\Http\Controllers\Admin\VerificationController;
 use App\Http\Controllers\Auth\VerificationStatusController;
 use App\Http\Controllers\CatalogController;
@@ -47,6 +48,10 @@ Route::middleware(['auth'])->group(function () {
 
 Route::prefix('admin')->middleware(['auth', 'admin'])->group(function () {
     Route::get('/', [VerificationController::class, 'index'])->name('admin.dashboard');
+    Route::get('moderasi', [AdminModerationController::class, 'index'])->name('admin.moderation.index');
+    Route::get('moderasi/{listing}', [AdminModerationController::class, 'show'])
+        ->name('admin.moderation.show')
+        ->whereNumber('listing');
     Route::get('verifikasi/{user}/ktm', [VerificationController::class, 'ktm'])->name('admin.verifikasi.ktm');
     Route::post('verifikasi/{user}/setujui', [VerificationController::class, 'approve'])->name('admin.verifikasi.approve');
     Route::post('verifikasi/{user}/tolak', [VerificationController::class, 'reject'])->name('admin.verifikasi.reject');

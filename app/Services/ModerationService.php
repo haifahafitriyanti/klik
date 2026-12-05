@@ -209,10 +209,14 @@ class ModerationService
             ];
         }
 
-        $hasConflictingOpenAction = ModerationAction::query()
-            ->where('listing_id', $listing->id)
-            ->whereIn('status', self::OPEN_ACTION_STATUSES)
-            ->exists();
+        $hasConflictingOpenAction = $listing->relationLoaded('moderationActions')
+            ? $listing->moderationActions->contains(
+                fn (ModerationAction $action): bool => in_array($action->status, self::OPEN_ACTION_STATUSES, true)
+            )
+            : ModerationAction::query()
+                ->where('listing_id', $listing->id)
+                ->whereIn('status', self::OPEN_ACTION_STATUSES)
+                ->exists();
 
         if ($hasConflictingOpenAction) {
             return [
@@ -436,11 +440,20 @@ class ModerationService
             ];
         }
 
-        $openActions = $lockedOpenActions ?? ModerationAction::query()
-            ->where('listing_id', $listing->id)
-            ->whereIn('status', self::OPEN_ACTION_STATUSES)
-            ->orderByDesc('id')
-            ->get();
+        if ($lockedOpenActions !== null) {
+            $openActions = $lockedOpenActions;
+        } elseif ($listing->relationLoaded('moderationActions')) {
+            $openActions = $listing->moderationActions
+                ->filter(fn (ModerationAction $action): bool => in_array($action->status, self::OPEN_ACTION_STATUSES, true))
+                ->sortByDesc('id')
+                ->values();
+        } else {
+            $openActions = ModerationAction::query()
+                ->where('listing_id', $listing->id)
+                ->whereIn('status', self::OPEN_ACTION_STATUSES)
+                ->orderByDesc('id')
+                ->get();
+        }
 
         if ($openActions->isEmpty()) {
             return [
@@ -482,10 +495,12 @@ class ModerationService
             }
         }
 
-        $hasOtherActiveListing = Listing::query()
-            ->where('lapak_id', $resolvedLapak->id)
-            ->where('status', 'aktif')
-            ->exists();
+        $hasOtherActiveListing = $resolvedLapak->relationLoaded('activeListing')
+            ? $resolvedLapak->activeListing !== null && (int) $resolvedLapak->activeListing->id !== (int) $listing->id
+            : Listing::query()
+                ->where('lapak_id', $resolvedLapak->id)
+                ->where('status', 'aktif')
+                ->exists();
 
         if ($hasOtherActiveListing) {
             return [

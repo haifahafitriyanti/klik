@@ -4,6 +4,10 @@ import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { Spinner } from '@/components/ui/spinner';
 import { logout } from '@/routes';
 import { dashboard } from '@/routes/admin';
+import { index as categoriesBrandsIndex } from '@/routes/admin/categories_brands';
+import { index as moderationIndex } from '@/routes/admin/moderation';
+import { index as plansIndex } from '@/routes/admin/plans';
+import { index as transactionsIndex } from '@/routes/admin/transactions';
 import { approve, ktm, reject } from '@/routes/admin/verifikasi';
 
 interface Submission {
@@ -352,39 +356,49 @@ const getInitials = (name: string) => {
                         </span>
                     </button>
 
-                    <!-- Menu Tambahan Desain (Moderasi Lapak, Kelola Paket, Transaksi, Kategori) Sesuai Gambar -->
-                    <!-- Sesuai PRD Batasan Timeline, menu ini ditandai non-aktif tanpa membuat navigasi palsu -->
-                    <div class="pt-2 space-y-1 opacity-45 select-none">
-                        <div class="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs text-slate-400 cursor-not-allowed">
+                    <!-- Navigasi Halaman Admin Terhubung -->
+                    <div class="pt-2 space-y-1">
+                        <Link
+                            :href="moderationIndex.url()"
+                            class="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/5 transition-all duration-150"
+                        >
                             <div class="flex items-center gap-3">
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                                 </svg>
-                                <span>Moderasi Lapak</span>
+                                <span>Moderasi Listing</span>
                             </div>
-                            <span class="text-[10px] text-slate-500 font-mono">3</span>
-                        </div>
+                        </Link>
 
-                        <div class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs text-slate-400 cursor-not-allowed">
+                        <Link
+                            :href="plansIndex.url()"
+                            class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/5 transition-all duration-150"
+                        >
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
                             </svg>
                             <span>Kelola Paket</span>
-                        </div>
+                        </Link>
 
-                        <div class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs text-slate-400 cursor-not-allowed">
+                        <Link
+                            :href="transactionsIndex.url()"
+                            class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/5 transition-all duration-150"
+                        >
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
                             </svg>
                             <span>Transaksi</span>
-                        </div>
+                        </Link>
 
-                        <div class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs text-slate-400 cursor-not-allowed">
+                        <Link
+                            :href="categoriesBrandsIndex.url()"
+                            class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/5 transition-all duration-150"
+                        >
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
                             </svg>
                             <span>Kategori &amp; Merek</span>
-                        </div>
+                        </Link>
                     </div>
                 </nav>
             </div>

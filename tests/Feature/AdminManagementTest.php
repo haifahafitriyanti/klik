@@ -94,7 +94,7 @@ class AdminManagementTest extends TestCase
         $response = $this->actingAs($this->admin)->get(route('admin.transactions.index'));
         $response->assertOk();
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('Admin/Transactions')
+            ->component('admin/Transactions')
             ->has('transactions.data', 2)
             ->where('stats.total_perlu_tinjauan', 1)
         );
@@ -103,7 +103,7 @@ class AdminManagementTest extends TestCase
         $filterRes = $this->actingAs($this->admin)->get(route('admin.transactions.index', ['perlu_tinjauan' => 'ya']));
         $filterRes->assertOk();
         $filterRes->assertInertia(fn (Assert $page) => $page
-            ->component('Admin/Transactions')
+            ->component('admin/Transactions')
             ->has('transactions.data', 1)
             ->where('transactions.data.0.order_id', 'KLIK-ORD-REVIEW')
         );
