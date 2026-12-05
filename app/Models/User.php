@@ -155,6 +155,16 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
     }
 
     /**
+     * Daftar tindakan moderasi yang diselesaikan/dipulihkan oleh admin ini.
+     *
+     * @return HasMany<ModerationAction, $this>
+     */
+    public function resolvedModerationActions(): HasMany
+    {
+        return $this->hasMany(ModerationAction::class, 'resolved_by');
+    }
+
+    /**
      * @return HasMany<Appeal, $this>
      */
     public function decidedAppeals(): HasMany

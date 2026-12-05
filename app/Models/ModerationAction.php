@@ -19,6 +19,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon $response_deadline
  * @property string $status
  * @property Carbon|null $resolved_at
+ * @property int|null $resolved_by
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -39,6 +40,7 @@ class ModerationAction extends Model
         'response_deadline',
         'status',
         'resolved_at',
+        'resolved_by',
     ];
 
     /**
@@ -50,6 +52,7 @@ class ModerationAction extends Model
             'hidden_at' => 'datetime',
             'response_deadline' => 'datetime',
             'resolved_at' => 'datetime',
+            'resolved_by' => 'integer',
         ];
     }
 
@@ -62,13 +65,23 @@ class ModerationAction extends Model
     }
 
     /**
-     * Admin yang melakukan tindakan moderasi.
+     * Admin yang melakukan tindakan moderasi (pelaku hide).
      *
      * @return BelongsTo<User, $this>
      */
     public function admin(): BelongsTo
     {
         return $this->belongsTo(User::class, 'admin_id');
+    }
+
+    /**
+     * Admin yang menyelesaikan/memulihkan tindakan moderasi (FR-57, FR-59).
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function resolvedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'resolved_by');
     }
 
     /**

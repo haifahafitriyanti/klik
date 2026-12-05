@@ -398,3 +398,75 @@ test('CHECK constraint nomor_banding menolak nilai di luar rentang 1 sampai 3 da
             || $e->getCode() === 'HY000';
     });
 })->group('mariadb-constraints');
+
+// ---------------------------------------------------------------------------
+// TEST 5 — Foreign Key moderation_actions.resolved_by & ON DELETE SET NULL (PRD 12.1)
+// ---------------------------------------------------------------------------
+
+test('foreign key resolved_by pada moderation_actions menegakkan referensi users dan ON DELETE SET NULL tanpa menghapus histori moderasi', function () {
+    $db = testDb();
+    $fix = setupBaseFixture('92005', 'mod-resolved-by');
+
+    $db->table('users')->where('id', $fix['userId'])->update(['role' => 'admin']);
+    $hideAdminId = $fix['userId'];
+
+    $resolveAdminId = dbInsert('users', [
+        'name' => 'Admin Pemulih Test',
+        'email' => 'admin-pemulih-92005@klik-test.local',
+        'password' => bcrypt('secret'),
+        'nim' => '2101092006',
+        'role' => 'admin',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $listingId = makeListing($fix['lapakId'], $fix['catId'], $fix['brandId'], 'ASUS VivoBook 14', 'tersembunyi');
+
+    // 1. Insert tindakan moderasi terbuka dengan resolved_by = NULL -> Berhasil (kompatibel dengan data sebelum pemulihan)
+    $modId = dbInsert('moderation_actions', [
+        'listing_id' => $listingId,
+        'admin_id' => $hideAdminId,
+        'kode_alasan' => 'M4',
+        'alasan' => 'Harga tidak wajar atau placeholder',
+        'hidden_at' => now()->subHour(),
+        'response_deadline' => now()->addHours(71),
+        'status' => 'menunggu',
+        'resolved_at' => null,
+        'resolved_by' => null,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+    expect($modId)->toBeGreaterThan(0);
+
+    // 2. Mengisi resolved_by dengan ID user yang tidak ada -> DITOLAK oleh FK constraint MariaDB
+    expect(function () use ($db, $modId) {
+        $db->table('moderation_actions')->where('id', $modId)->update([
+            'resolved_by' => 999999999,
+        ]);
+    })->toThrow(QueryException::class);
+
+    // 3. Memulihkan tindakan moderasi dengan resolved_by = Admin Pemulih -> Berhasil
+    $resolvedAt = now()->startOfSecond();
+    $db->table('moderation_actions')->where('id', $modId)->update([
+        'status' => 'pulih',
+        'resolved_at' => $resolvedAt,
+        'resolved_by' => $resolveAdminId,
+        'updated_at' => $resolvedAt,
+    ]);
+
+    $rowBeforeDelete = $db->table('moderation_actions')->where('id', $modId)->first();
+    expect($rowBeforeDelete)->not->toBeNull()
+        ->and((int) $rowBeforeDelete->admin_id)->toBe($hideAdminId)
+        ->and((int) $rowBeforeDelete->resolved_by)->toBe($resolveAdminId)
+        ->and($rowBeforeDelete->status)->toBe('pulih');
+
+    // 4. Menghapus akun Admin Pemulih -> resolved_by menjadi NULL (ON DELETE SET NULL), baris histori moderasi & admin_id tetap utuh!
+    $db->table('users')->where('id', $resolveAdminId)->delete();
+
+    $rowAfterDelete = $db->table('moderation_actions')->where('id', $modId)->first();
+    expect($rowAfterDelete)->not->toBeNull()
+        ->and((int) $rowAfterDelete->admin_id)->toBe($hideAdminId)
+        ->and($rowAfterDelete->resolved_by)->toBeNull()
+        ->and($rowAfterDelete->status)->toBe('pulih')
+        ->and($rowAfterDelete->kode_alasan)->toBe('M4');
+})->group('mariadb-constraints');

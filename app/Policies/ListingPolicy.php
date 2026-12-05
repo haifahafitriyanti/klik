@@ -5,8 +5,8 @@ namespace App\Policies;
 use App\Models\Lapak;
 use App\Models\Listing;
 use App\Models\User;
+use Carbon\CarbonInterface;
 use Illuminate\Auth\Access\Response;
-use Illuminate\Support\Carbon;
 
 class ListingPolicy
 {
@@ -41,7 +41,7 @@ class ListingPolicy
      * Evaluasi matriks kombinasi status listing dan lapak yang diizinkan untuk diedit.
      * Digunakan bersama oleh Policy dan validasi ulang setelah row lock pada Controller.
      */
-    public function isEditableState(Listing $listing, Lapak $lapak, ?Carbon $now = null): bool
+    public function isEditableState(Listing $listing, Lapak $lapak, ?CarbonInterface $now = null): bool
     {
         $referenceNow = $now ?? now();
 
@@ -50,9 +50,30 @@ class ListingPolicy
         }
 
         if ($listing->status === 'tersembunyi' && $lapak->status === 'jeda') {
-            return $lapak->paused_at !== null && $lapak->paused_at->lessThanOrEqualTo($referenceNow);
+            return $lapak->paused_at !== null
+                && $lapak->paused_at->lessThanOrEqualTo($referenceNow)
+                && $lapak->paused_at->lessThan($lapak->expires_at);
         }
 
+        return false;
+    }
+
+    /**
+     * Tentukan apakah pengguna memiliki hak moderasi (hide / restore) sebagai administrator aktif.
+     * PRD FR-50, FR-59, 10.1: Hanya admin aktif (tidak suspended) yang berhak memoderasi;
+     * hak moderasi tidak memberikan hak mengedit atau menghapus listing penjual.
+     */
+    public function moderate(User $user, ?Listing $listing = null): bool
+    {
+        return $user->isAdmin() && ! $user->isSuspended();
+    }
+
+    /**
+     * PRD FR-50: Tidak ada peran (termasuk admin) yang diperbolehkan menghapus listing penjual
+     * melalui sistem moderasi agar histori tetap terjaga.
+     */
+    public function delete(User $user, Listing $listing): bool
+    {
         return false;
     }
 
