@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { Head, Link, router } from '@inertiajs/vue3';
-import { Eye, EyeOff, Laptop, RotateCcw, Search, ShieldAlert, X } from '@lucide/vue';
+import { Eye, EyeOff, Laptop, RotateCcw, Search, ShieldAlert, Undo2, X } from '@lucide/vue';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import AdminSidebar from '@/components/admin/AdminSidebar.vue';
 import HideListingDialog from '@/components/admin/HideListingDialog.vue';
+import RestoreListingDialog from '@/components/admin/RestoreListingDialog.vue';
 import FlashAlert from '@/components/marketplace/FlashAlert.vue';
 import { Spinner } from '@/components/ui/spinner';
 import { index as moderationIndex, show as moderationShow } from '@/routes/admin/moderation';
@@ -197,6 +198,20 @@ const openHideDialog = (item: ModerationListingItem) => {
     selectedListing.value = null;
     hideTarget.value = item;
     hideDialogOpen.value = true;
+};
+
+const restoreDialogOpen = ref(false);
+const restoreTarget = ref<ModerationListingItem | null>(null);
+
+const canRestore = (item: ModerationListingItem) =>
+    props.permissions.can_moderate &&
+    item.eligibility.can_restore &&
+    item.open_moderation_action !== null;
+
+const openRestoreDialog = (item: ModerationListingItem) => {
+    selectedListing.value = null;
+    restoreTarget.value = item;
+    restoreDialogOpen.value = true;
 };
 
 const formatDateTime = (iso: string | null) => {
@@ -515,6 +530,15 @@ const formatPaginationLabel = (label: string) => {
                                                 <EyeOff class="h-3.5 w-3.5" />
                                                 <span>Sembunyikan</span>
                                             </button>
+                                            <button
+                                                v-if="canRestore(item)"
+                                                type="button"
+                                                class="inline-flex items-center gap-1.5 rounded-xl border border-[#00EFA5]/40 bg-[#00EFA5]/10 px-3 py-1.5 text-xs font-semibold text-[#00EFA5] hover:bg-[#00EFA5]/20 transition cursor-pointer"
+                                                @click="openRestoreDialog(item)"
+                                            >
+                                                <Undo2 class="h-3.5 w-3.5" />
+                                                <span>Pulihkan</span>
+                                            </button>
                                         </div>
                                     </td>
                                 </tr>
@@ -718,6 +742,15 @@ const formatPaginationLabel = (label: string) => {
                             <span>Sembunyikan</span>
                         </button>
                         <button
+                            v-if="canRestore(selectedListing)"
+                            type="button"
+                            class="inline-flex items-center gap-1.5 rounded-xl border border-[#00EFA5]/40 bg-[#00EFA5]/10 px-4 py-2 text-xs font-semibold text-[#00EFA5] hover:bg-[#00EFA5]/20 cursor-pointer"
+                            @click="openRestoreDialog(selectedListing)"
+                        >
+                            <Undo2 class="h-3.5 w-3.5" />
+                            <span>Pulihkan</span>
+                        </button>
+                        <button
                             type="button"
                             class="rounded-xl border border-[#293443] bg-[#0B1019] px-4 py-2 text-xs font-semibold text-white hover:bg-white/5 cursor-pointer"
                             @click="closeDetailModal"
@@ -733,6 +766,11 @@ const formatPaginationLabel = (label: string) => {
             v-model:open="hideDialogOpen"
             :listing="hideTarget"
             :reason-options="reasonOptions"
+        />
+
+        <RestoreListingDialog
+            v-model:open="restoreDialogOpen"
+            :listing="restoreTarget"
         />
     </div>
 </template>

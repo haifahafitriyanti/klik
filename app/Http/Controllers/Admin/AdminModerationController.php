@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\ModerationReason;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\HideListingRequest;
+use App\Http\Requests\Admin\RestoreListingRequest;
 use App\Models\Category;
 use App\Models\Listing;
 use App\Models\ListingPhoto;
@@ -144,8 +145,37 @@ class AdminModerationController extends Controller
         /** @var Listing $loadedListing */
         $loadedListing = $this->baseListingQuery()->findOrFail($listing->id);
 
+        $history = ModerationAction::query()
+            ->where('listing_id', $loadedListing->id)
+            ->with(['admin:id,name', 'resolvedBy:id,name'])
+            ->orderByDesc('hidden_at')
+            ->orderByDesc('id')
+            ->paginate(10, [
+                'id',
+                'listing_id',
+                'admin_id',
+                'kode_alasan',
+                'alasan',
+                'hidden_at',
+                'status',
+                'resolved_at',
+                'resolved_by',
+            ], 'riwayat_page')
+            ->withQueryString()
+            ->through(fn (ModerationAction $action): array => [
+                'id' => $action->id,
+                'kode_alasan' => $action->kode_alasan,
+                'alasan' => $action->alasan,
+                'status' => $action->status,
+                'hidden_at' => $action->hidden_at->toISOString(),
+                'hidden_by_name' => $action->admin?->name,
+                'resolved_at' => $action->resolved_at?->toISOString(),
+                'resolved_by_name' => $action->resolvedBy?->name,
+            ]);
+
         return Inertia::render('admin/ModerationShow', [
             'listing' => $this->transformListingItem($loadedListing, $actor, $now, includeFullDetail: true),
+            'moderationHistory' => $history,
             'reasonOptions' => ModerationReason::options(),
             'permissions' => [
                 'can_moderate' => $this->moderationService->canModerate($actor),
@@ -180,6 +210,34 @@ class AdminModerationController extends Controller
         return redirect()
             ->back(302, [], route('admin.moderation.show', $listing))
             ->with('success', 'Listing berhasil disembunyikan dan masa sewa lapak dijeda.');
+    }
+
+    /**
+     * Pulihkan listing tersembunyi (FR-52, FR-57, FR-59). Aksi hanya merujuk siklus moderasi
+     * yang dikonfirmasi admin; seluruh mutasi dan validasi ulang dilakukan ModerationService::restore.
+     */
+    public function restore(RestoreListingRequest $request, Listing $listing): RedirectResponse
+    {
+        Gate::authorize('moderate', Listing::class);
+
+        /** @var User $actor */
+        $actor = $request->user();
+
+        try {
+            $this->moderationService->restore(
+                $actor,
+                $listing,
+                (int) $request->validated('moderation_action_id')
+            );
+        } catch (DomainException $exception) {
+            return redirect()
+                ->back(302, [], route('admin.moderation.show', $listing))
+                ->with('error', $exception->getMessage());
+        }
+
+        return redirect()
+            ->back(302, [], route('admin.moderation.show', $listing))
+            ->with('success', 'Listing berhasil dipulihkan dan masa sewa lapak dilanjutkan.');
     }
 
     /**

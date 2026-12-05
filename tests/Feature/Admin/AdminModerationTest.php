@@ -851,3 +851,295 @@ test('H41-54. dampak setelah hide: katalog, kontak WA, admin detail, summary, se
         ->and(Notification::count())->toBe(0)
         ->and(Appeal::count())->toBe(0);
 });
+
+// ---------------------------------------------------------------------------
+// Phase 3.3: Restore listing & riwayat moderasi
+// ---------------------------------------------------------------------------
+
+function postRestore(object $test, ?User $actor, Listing $listing, array $payload): TestResponse
+{
+    $request = $actor !== null ? $test->actingAs($actor) : $test;
+
+    return $request
+        ->from(route('admin.moderation.show', $listing))
+        ->post(route('admin.moderation.restore', $listing), $payload);
+}
+
+function hideFixture(object $test, array $lapakOverride = [], string $code = 'M1'): array
+{
+    $fixture = createListingFixture(
+        $test->seller,
+        $test->plan,
+        $test->categoryStandar,
+        $test->brandLenovo,
+        $lapakOverride,
+    );
+
+    postHide($test, $test->admin, $fixture['listing'], ['kode_alasan' => $code])->assertSessionHas('success');
+    $fixture['action'] = ModerationAction::where('listing_id', $fixture['listing']->id)->latest('id')->firstOrFail();
+
+    return $fixture;
+}
+
+test('R1. admin sah memulihkan listing, masa sewa bergeser sekali, audit dan reminder utuh', function () {
+    $now = now()->startOfSecond();
+    $this->travelTo($now);
+    $restorer = User::factory()->admin()->verified()->create(['nim' => '2101093020']);
+
+    ['lapak' => $lapak, 'listing' => $listing, 'action' => $action] = hideFixture($this, [
+        'expires_at' => $now->copy()->addDays(20),
+        'reminder_sent_at' => $now->copy()->subDay(),
+    ]);
+    $originalExpiry = $lapak->fresh()->expires_at->copy();
+    $reminder = $lapak->fresh()->reminder_sent_at->copy();
+
+    $this->travelTo($now->copy()->addDays(3));
+
+    postRestore($this, $restorer, $listing, ['moderation_action_id' => $action->id])
+        ->assertRedirect(route('admin.moderation.show', $listing))
+        ->assertSessionHas('success')
+        ->assertSessionMissing('error');
+
+    $lapak->refresh();
+    $action->refresh();
+
+    expect($listing->fresh()->status)->toBe('aktif')
+        ->and($lapak->status)->toBe('aktif')
+        ->and($lapak->paused_at)->toBeNull()
+        ->and($lapak->expires_at->equalTo($originalExpiry->copy()->addDays(3)))->toBeTrue()
+        ->and($lapak->reminder_sent_at->equalTo($reminder))->toBeTrue()
+        ->and($action->status)->toBe('pulih')
+        ->and($action->admin_id)->toBe($this->admin->id)
+        ->and($action->kode_alasan)->toBe('M1')
+        ->and($action->resolved_by)->toBe($restorer->id)
+        ->and($action->resolved_at->equalTo(now()))->toBeTrue()
+        ->and(Notification::count())->toBe(0)
+        ->and(Appeal::count())->toBe(0);
+});
+
+test('R2. otorisasi restore: guest, user, penjual, admin ditangguhkan, dan GET ditolak', function () {
+    ['listing' => $listing, 'lapak' => $lapak, 'action' => $action] = hideFixture($this);
+    $payload = ['moderation_action_id' => $action->id];
+
+    auth()->logout();
+    postRestore($this, null, $listing, $payload)->assertRedirect(route('login'));
+
+    foreach ([$this->regularUser, $this->seller] as $actor) {
+        postRestore($this, $actor, $listing, $payload)->assertForbidden();
+    }
+
+    postRestore($this, $this->suspendedAdmin, $listing, $payload)->assertRedirect(route('login'));
+    $this->assertGuest();
+
+    $this->actingAs($this->admin)->get('/admin/moderasi/'.$listing->id.'/restore')->assertStatus(405);
+
+    expect($listing->fresh()->status)->toBe('tersembunyi')
+        ->and($lapak->fresh()->status)->toBe('jeda')
+        ->and($action->fresh()->status)->toBe('menunggu')
+        ->and($action->fresh()->resolved_by)->toBeNull();
+});
+
+test('R3. moderation_action_id wajib, valid, milik listing target, dan siklus terbuka', function () {
+    ['listing' => $listing, 'lapak' => $lapak, 'action' => $action] = hideFixture($this);
+    ['action' => $otherAction] = hideFixture($this);
+    $expiry = $lapak->fresh()->expires_at->copy();
+
+    postRestore($this, $this->admin, $listing, [])->assertSessionHasErrors('moderation_action_id');
+    postRestore($this, $this->admin, $listing, ['moderation_action_id' => 'abc'])->assertSessionHasErrors('moderation_action_id');
+    postRestore($this, $this->admin, $listing, ['moderation_action_id' => ['1']])->assertSessionHasErrors('moderation_action_id');
+    postRestore($this, $this->admin, $listing, ['moderation_action_id' => 999999])->assertSessionHasErrors('moderation_action_id');
+    postRestore($this, $this->admin, $listing, ['moderation_action_id' => $otherAction->id])
+        ->assertSessionHasErrors('moderation_action_id')
+        ->assertSessionMissing('success');
+
+    expect($listing->fresh()->status)->toBe('tersembunyi')
+        ->and($lapak->fresh()->expires_at->equalTo($expiry))->toBeTrue()
+        ->and($action->fresh()->status)->toBe('menunggu')
+        ->and($otherAction->fresh()->status)->toBe('menunggu');
+});
+
+test('R4. action stale lintas siklus ditolak dan duplicate restore tidak menambah masa sewa dua kali', function () {
+    $now = now()->startOfSecond();
+    $this->travelTo($now);
+
+    ['listing' => $listing, 'lapak' => $lapak, 'action' => $firstAction] = hideFixture($this, [
+        'expires_at' => $now->copy()->addDays(20),
+    ]);
+
+    $this->travelTo($now->copy()->addDay());
+    postRestore($this, $this->admin, $listing, ['moderation_action_id' => $firstAction->id])->assertSessionHas('success');
+    $expiryAfterRestore = $lapak->fresh()->expires_at->copy();
+
+    // Duplicate restore dengan ID yang sama
+    postRestore($this, $this->admin, $listing, ['moderation_action_id' => $firstAction->id])
+        ->assertSessionHasErrors('moderation_action_id')
+        ->assertSessionMissing('success');
+    expect($lapak->fresh()->expires_at->equalTo($expiryAfterRestore))->toBeTrue();
+
+    // Siklus baru: ID siklus lama tidak boleh memulihkan siklus baru
+    postHide($this, $this->admin, $listing, ['kode_alasan' => 'M2'])->assertSessionHas('success');
+    $secondAction = ModerationAction::where('listing_id', $listing->id)->latest('id')->firstOrFail();
+    $this->travelTo($now->copy()->addDays(2));
+
+    postRestore($this, $this->admin, $listing, ['moderation_action_id' => $firstAction->id])
+        ->assertSessionHasErrors('moderation_action_id');
+    expect($listing->fresh()->status)->toBe('tersembunyi')
+        ->and($secondAction->fresh()->status)->toBe('menunggu');
+
+    postRestore($this, $this->admin, $listing, ['moderation_action_id' => $secondAction->id])->assertSessionHas('success');
+    expect($secondAction->fresh()->status)->toBe('pulih')
+        ->and($firstAction->fresh()->resolved_at)->not->toBeNull();
+});
+
+test('R5. payload manipulatif tidak mengubah audit atau masa sewa', function () {
+    $now = now()->startOfSecond();
+    $this->travelTo($now);
+    $other = User::factory()->admin()->verified()->create(['nim' => '2101093021']);
+
+    ['listing' => $listing, 'lapak' => $lapak, 'action' => $action] = hideFixture($this, [
+        'expires_at' => $now->copy()->addDays(10),
+    ]);
+    $originalExpiry = $lapak->fresh()->expires_at->copy();
+    $this->travelTo($now->copy()->addDays(2));
+
+    postRestore($this, $this->admin, $listing, [
+        'moderation_action_id' => $action->id,
+        'admin_id' => $other->id,
+        'resolved_by' => $other->id,
+        'resolved_at' => '2000-01-01 00:00:00',
+        'status' => 'hangus',
+        'expires_at' => now()->addYears(5)->toDateTimeString(),
+        'paused_at' => now()->addYear()->toDateTimeString(),
+        'can_restore' => true,
+    ])->assertSessionHas('success');
+
+    $action->refresh();
+    expect($action->admin_id)->toBe($this->admin->id)
+        ->and($action->resolved_by)->toBe($this->admin->id)
+        ->and($action->status)->toBe('pulih')
+        ->and($action->resolved_at->year)->toBe(now()->year)
+        ->and($lapak->fresh()->expires_at->equalTo($originalExpiry->copy()->addDays(2)))->toBeTrue();
+});
+
+test('R6. domain error menghasilkan flash error tanpa sukses dan kegagalan transaksi me-rollback', function () {
+    ['listing' => $listing, 'lapak' => $lapak, 'action' => $action] = hideFixture($this);
+
+    // Domain error: lapak ditutup setelah listing disembunyikan
+    $lapak->update(['status' => 'ditutup']);
+    postRestore($this, $this->admin, $listing, ['moderation_action_id' => $action->id])
+        ->assertSessionHas('error')
+        ->assertSessionMissing('success');
+    expect($listing->fresh()->status)->toBe('tersembunyi')
+        ->and($action->fresh()->status)->toBe('menunggu');
+
+    // Rollback: kegagalan saat menyelesaikan ModerationAction
+    $lapak->update(['status' => 'jeda']);
+    $pausedAt = $lapak->fresh()->paused_at->copy();
+    Event::listen('eloquent.updating: '.ModerationAction::class, function () {
+        throw new RuntimeException('Simulasi kegagalan DB');
+    });
+
+    $this->withoutExceptionHandling();
+    expect(fn () => postRestore($this, $this->admin, $listing, ['moderation_action_id' => $action->id]))
+        ->toThrow(RuntimeException::class);
+
+    expect($listing->fresh()->status)->toBe('tersembunyi')
+        ->and($lapak->fresh()->status)->toBe('jeda')
+        ->and($lapak->fresh()->paused_at->equalTo($pausedAt))->toBeTrue()
+        ->and($action->fresh()->status)->toBe('menunggu');
+});
+
+test('R7. riwayat beberapa siklus tampil terbaru dahulu dengan aktor hide dan restore benar serta fallback netral', function () {
+    $now = now()->startOfSecond();
+    $this->travelTo($now);
+    $hider2 = User::factory()->admin()->verified()->create(['nim' => '2101093022', 'name' => 'Admin Hide Dua']);
+    $restorer = User::factory()->admin()->verified()->create(['nim' => '2101093023', 'name' => 'Admin Pemulih']);
+
+    ['listing' => $listing, 'action' => $first] = hideFixture($this, [], 'M1');
+    $this->travelTo($now->copy()->addDay());
+    postRestore($this, $restorer, $listing, ['moderation_action_id' => $first->id])->assertSessionHas('success');
+
+    $this->travelTo($now->copy()->addDays(2));
+    postHide($this, $hider2, $listing, ['kode_alasan' => 'M3'])->assertSessionHas('success');
+
+    // Data historis tanpa resolved_by
+    $legacy = ModerationAction::factory()->pulih()->create([
+        'listing_id' => $listing->id,
+        'admin_id' => $this->admin->id,
+        'kode_alasan' => 'M5',
+        'hidden_at' => $now->copy()->subDays(5),
+        'resolved_by' => null,
+    ]);
+
+    $this->actingAs($this->admin)->get(route('admin.moderation.show', $listing))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->has('moderationHistory.data', 3)
+            ->where('moderationHistory.data.0.kode_alasan', 'M3')
+            ->where('moderationHistory.data.0.hidden_by_name', 'Admin Hide Dua')
+            ->where('moderationHistory.data.0.status', 'menunggu')
+            ->where('moderationHistory.data.0.resolved_by_name', null)
+            ->where('moderationHistory.data.1.id', $first->id)
+            ->where('moderationHistory.data.1.hidden_by_name', $this->admin->name)
+            ->where('moderationHistory.data.1.resolved_by_name', 'Admin Pemulih')
+            ->where('moderationHistory.data.1.status', 'pulih')
+            ->where('moderationHistory.data.2.id', $legacy->id)
+            ->where('moderationHistory.data.2.resolved_by_name', null)
+            ->missing('moderationHistory.data.0.admin_id')
+        );
+});
+
+test('R8. katalog, seller, antrean, dan scheduler konsisten setelah restore', function () {
+    $now = now()->startOfSecond();
+    $this->travelTo($now);
+
+    ['listing' => $listing, 'lapak' => $lapak, 'action' => $action] = hideFixture($this, [
+        'expires_at' => $now->copy()->addDays(5),
+    ]);
+    Inquiry::create(['listing_id' => $listing->id, 'buyer_id' => $this->regularUser->id, 'clicked_at' => now()]);
+
+    // Perbaikan penjual saat disembunyikan
+    $this->actingAs($this->seller)->put(route('seller.listings.update', $listing), [
+        'judul' => 'Judul Diperbaiki Penjual',
+        'category_id' => $this->categoryStandar->id,
+        'brand_id' => $this->brandLenovo->id,
+        'model' => $listing->model,
+        'prosesor' => $listing->prosesor,
+        'ram_gb' => $listing->ram_gb,
+        'penyimpanan' => $listing->penyimpanan,
+        'gpu_dedicated' => false,
+        'tipe_2in1' => false,
+        'harga' => $listing->harga,
+        'kondisi' => 'bekas_mulus',
+        'deskripsi' => 'Deskripsi diperbaiki oleh penjual sebelum dipulihkan.',
+        'no_wa' => '081277889900',
+    ])->assertSessionHasNoErrors();
+
+    $this->travelTo($now->copy()->addDay());
+    postRestore($this, $this->admin, $listing, ['moderation_action_id' => $action->id])->assertSessionHas('success');
+
+    $this->get(route('catalog.show', $listing))->assertOk();
+    $this->get(route('catalog.index'))->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->has('listings.data', 1));
+    expect($listing->fresh()->judul)->toBe('Judul Diperbaiki Penjual')
+        ->and($listing->inquiries()->count())->toBe(1);
+
+    $this->actingAs($this->admin)->get(route('admin.moderation.index'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('summary.listing_aktif', 1)
+            ->where('summary.listing_tersembunyi', 0)
+            ->where('summary.moderasi_terbuka', 0)
+            ->where('listings.data.0.eligibility.can_restore', false)
+            ->where('listings.data.0.eligibility.can_hide', true)
+            ->where('listings.data.0.open_moderation_action', null));
+
+    // Scheduler: expires_at baru = 5 hari + 1 hari jeda; belum kedaluwarsa pada hari ke-5
+    $this->travelTo($now->copy()->addDays(5));
+    $this->artisan('klik:proses-waktu')->assertSuccessful();
+    expect($lapak->fresh()->status)->toBe('aktif')
+        ->and($listing->fresh()->status)->toBe('aktif');
+
+    $this->travelTo($now->copy()->addDays(7));
+    $this->artisan('klik:proses-waktu')->assertSuccessful();
+    expect($lapak->fresh()->status)->not->toBe('aktif');
+});
