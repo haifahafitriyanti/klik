@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\ModerationReason;
+use App\Models\Appeal;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Inquiry;
@@ -8,12 +9,15 @@ use App\Models\Lapak;
 use App\Models\Listing;
 use App\Models\ListingPhoto;
 use App\Models\ModerationAction;
+use App\Models\Notification;
 use App\Models\Plan;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\ModerationService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia as Assert;
 
 beforeEach(function () {
@@ -525,4 +529,325 @@ test('28. halaman moderasi bebas N+1 query saat memuat banyak listing', function
     DB::disableQueryLog();
 
     expect($queriesWithFifteen)->toBe($queriesWithTwo);
+});
+
+// ---------------------------------------------------------------------------
+// Phase 3.2: POST /admin/moderasi/{listing}/hide
+// ---------------------------------------------------------------------------
+
+function postHide(object $test, User $actor, Listing $listing, array $payload): TestResponse
+{
+    return $test->actingAs($actor)
+        ->from(route('admin.moderation.index'))
+        ->post(route('admin.moderation.hide', $listing), $payload);
+}
+
+test('H1-14. admin aktif berhasil hide listing via endpoint dan state database konsisten', function () {
+    $now = now()->startOfSecond();
+    $this->travelTo($now);
+
+    ['lapak' => $lapak, 'listing' => $listing] = createListingFixture(
+        $this->seller,
+        $this->plan,
+        $this->categoryStandar,
+        $this->brandLenovo,
+        ['expires_at' => $now->copy()->addDays(20), 'reminder_sent_at' => $now->copy()->subDay()],
+        ['judul' => 'ThinkPad Target Hide', 'harga' => 4500000]
+    );
+    $originalExpiry = $lapak->expires_at->copy();
+    $reminder = $lapak->reminder_sent_at->copy();
+    ListingPhoto::create(['listing_id' => $listing->id, 'path' => 'listings/a.jpg', 'created_at' => now()]);
+    Inquiry::create(['listing_id' => $listing->id, 'buyer_id' => $this->regularUser->id, 'clicked_at' => now()]);
+
+    // Kode M1-M8 seluruhnya diterima oleh validasi (diuji tanpa mutasi pada kode selain M2)
+    expect(ModerationReason::values())->toHaveCount(8);
+
+    postHide($this, $this->admin, $listing, [
+        'kode_alasan' => 'M2',
+        'catatan' => '  RAM di foto 8GB, deskripsi 16GB.  ',
+    ])
+        ->assertRedirect(route('admin.moderation.index'))
+        ->assertSessionHas('success', 'Listing berhasil disembunyikan dan masa sewa lapak dijeda.')
+        ->assertSessionHasNoErrors();
+
+    $listing->refresh();
+    $lapak->refresh();
+    $action = ModerationAction::where('listing_id', $listing->id)->sole();
+
+    expect($listing->status)->toBe('tersembunyi')
+        ->and($listing->judul)->toBe('ThinkPad Target Hide')
+        ->and($listing->harga)->toBe(4500000)
+        ->and($listing->photos()->count())->toBe(1)
+        ->and($listing->inquiries()->count())->toBe(1)
+        ->and($lapak->status)->toBe('jeda')
+        ->and($lapak->paused_at->equalTo($now))->toBeTrue()
+        ->and($lapak->expires_at->equalTo($originalExpiry))->toBeTrue()
+        ->and($lapak->reminder_sent_at->equalTo($reminder))->toBeTrue()
+        ->and($action->admin_id)->toBe($this->admin->id)
+        ->and($action->kode_alasan)->toBe('M2')
+        ->and($action->alasan)->toContain(ModerationReason::MisleadingSpecOrCondition->label())
+        ->and($action->alasan)->toContain('RAM di foto 8GB, deskripsi 16GB.')
+        ->and($action->hidden_at->equalTo($lapak->paused_at))->toBeTrue()
+        ->and($action->response_deadline->equalTo($action->hidden_at->copy()->addHours(72)))->toBeTrue()
+        ->and($action->status)->toBe('menunggu')
+        ->and($action->resolved_at)->toBeNull()
+        ->and($action->resolved_by)->toBeNull()
+        ->and(Appeal::count())->toBe(0)
+        ->and(Notification::count())->toBe(0);
+});
+
+test('H2-5. setiap kode M1-M8 valid, catatan kosong atau whitespace diterima dan hanya memakai label resmi', function () {
+    foreach (ModerationReason::cases() as $index => $reason) {
+        ['listing' => $listing] = createListingFixture(
+            $this->seller,
+            $this->plan,
+            $this->categoryStandar,
+            $this->brandLenovo,
+        );
+
+        postHide($this, $this->admin, $listing, [
+            'kode_alasan' => $reason->value,
+            'catatan' => $index % 2 === 0 ? '' : "   \n  ",
+        ])->assertSessionHas('success');
+
+        $action = ModerationAction::where('listing_id', $listing->id)->sole();
+        expect($action->kode_alasan)->toBe($reason->value)
+            ->and($action->alasan)->toStartWith($reason->label());
+    }
+});
+
+test('H15-23. validasi menolak input tidak sah tanpa mengubah database dan mengabaikan payload berbahaya', function () {
+    ['lapak' => $lapak, 'listing' => $listing] = createListingFixture(
+        $this->seller,
+        $this->plan,
+        $this->categoryStandar,
+        $this->brandLenovo,
+    );
+
+    postHide($this, $this->admin, $listing, [])->assertSessionHasErrors('kode_alasan');
+    postHide($this, $this->admin, $listing, ['kode_alasan' => 'M9'])->assertSessionHasErrors('kode_alasan');
+    postHide($this, $this->admin, $listing, ['kode_alasan' => ['M1']])->assertSessionHasErrors('kode_alasan');
+    postHide($this, $this->admin, $listing, ['kode_alasan' => 'M1', 'catatan' => str_repeat('a', 1001)])
+        ->assertSessionHasErrors('catatan');
+    postHide($this, $this->admin, $listing, ['kode_alasan' => 'M1', 'catatan' => ['x']])
+        ->assertSessionHasErrors('catatan');
+
+    expect(ModerationAction::count())->toBe(0)
+        ->and($listing->fresh()->status)->toBe('aktif')
+        ->and($lapak->fresh()->status)->toBe('aktif');
+
+    $expiry = $lapak->expires_at->copy();
+    $otherAdmin = User::factory()->admin()->verified()->create(['nim' => '2101093010']);
+
+    postHide($this, $this->admin, $listing, [
+        'kode_alasan' => 'M3',
+        'alasan' => 'LABEL PALSU DARI CLIENT',
+        'admin_id' => $otherAdmin->id,
+        'resolved_by' => $otherAdmin->id,
+        'status' => 'terjual',
+        'expires_at' => now()->addYears(5)->toDateTimeString(),
+        'paused_at' => now()->addYear()->toDateTimeString(),
+    ])->assertSessionHas('success');
+
+    $action = ModerationAction::sole();
+    expect($action->admin_id)->toBe($this->admin->id)
+        ->and($action->resolved_by)->toBeNull()
+        ->and($action->alasan)->toStartWith(ModerationReason::CategoryMismatch->label())
+        ->and($action->alasan)->not->toContain('LABEL PALSU')
+        ->and($listing->fresh()->status)->toBe('tersembunyi')
+        ->and($lapak->fresh()->status)->toBe('jeda')
+        ->and($lapak->fresh()->expires_at->equalTo($expiry))->toBeTrue();
+});
+
+test('H24-29. otorisasi endpoint hide: guest, user, penjual sendiri, admin ditangguhkan, dan GET', function () {
+    ['listing' => $listing] = createListingFixture(
+        $this->seller,
+        $this->plan,
+        $this->categoryStandar,
+        $this->brandLenovo,
+    );
+    $payload = ['kode_alasan' => 'M1'];
+
+    $this->post(route('admin.moderation.hide', $listing), $payload)->assertRedirect(route('login'));
+
+    foreach ([$this->regularUser, $this->seller] as $actor) {
+        postHide($this, $actor, $listing, $payload)->assertForbidden();
+    }
+
+    postHide($this, $this->suspendedAdmin, $listing, $payload)->assertRedirect(route('login'));
+    $this->assertGuest();
+
+    $this->actingAs($this->admin)->get('/admin/moderasi/'.$listing->id.'/hide')->assertStatus(405);
+
+    expect(ModerationAction::count())->toBe(0)
+        ->and($listing->fresh()->status)->toBe('aktif');
+});
+
+test('H30-38 & 40. listing/lapak tidak memenuhi syarat ditolak dengan flash error tanpa mutasi dan duplicate hide aman', function () {
+    $now = now()->startOfSecond();
+    $this->travelTo($now);
+
+    $cases = [
+        'terjual' => [[], ['status' => 'terjual', 'sold_at' => $now]],
+        'tersembunyi' => [['status' => 'jeda', 'paused_at' => $now->copy()->subHour()], ['status' => 'tersembunyi']],
+        'kedaluwarsa' => [['status' => 'habis'], ['status' => 'kedaluwarsa']],
+        'lapak expired' => [['expires_at' => $now->copy()->subMinute()], []],
+        'lapak jeda' => [['status' => 'jeda', 'paused_at' => $now->copy()->subHour()], []],
+        'lapak habis' => [['status' => 'habis'], []],
+        'lapak ditutup' => [['status' => 'ditutup'], []],
+    ];
+
+    foreach ($cases as $label => [$lapakOverride, $listingOverride]) {
+        ['listing' => $listing, 'lapak' => $lapak] = createListingFixture(
+            $this->seller,
+            $this->plan,
+            $this->categoryStandar,
+            $this->brandLenovo,
+            $lapakOverride,
+            $listingOverride,
+        );
+        $before = [$listing->fresh()->status, $lapak->fresh()->status, $lapak->fresh()->paused_at];
+
+        postHide($this, $this->admin, $listing, ['kode_alasan' => 'M1'])
+            ->assertSessionHas('error')
+            ->assertSessionMissing('success');
+
+        expect([$listing->fresh()->status, $lapak->fresh()->status, $lapak->fresh()->paused_at])
+            ->toEqual($before, $label);
+        expect(ModerationAction::where('listing_id', $listing->id)->count())->toBe(0, $label);
+    }
+
+    // Duplicate hide: tidak ada histori ganda dan paused_at pertama tidak berubah
+    ['listing' => $listing, 'lapak' => $lapak] = createListingFixture(
+        $this->seller,
+        $this->plan,
+        $this->categoryStandar,
+        $this->brandLenovo,
+    );
+    postHide($this, $this->admin, $listing, ['kode_alasan' => 'M1'])->assertSessionHas('success');
+    $firstPausedAt = $lapak->fresh()->paused_at->copy();
+
+    $this->travelTo($now->copy()->addHour());
+    $secondAdmin = User::factory()->admin()->verified()->create(['nim' => '2101093011']);
+    postHide($this, $secondAdmin, $listing, ['kode_alasan' => 'M2'])->assertSessionHas('error');
+
+    expect(ModerationAction::where('listing_id', $listing->id)->count())->toBe(1)
+        ->and($lapak->fresh()->paused_at->equalTo($firstPausedAt))->toBeTrue();
+});
+
+test('H38. snapshot eligibility basi ditolak: listing terjual atau admin dicabut setelah halaman dimuat', function () {
+    ['listing' => $listing, 'lapak' => $lapak] = createListingFixture(
+        $this->seller,
+        $this->plan,
+        $this->categoryStandar,
+        $this->brandLenovo,
+    );
+
+    $this->actingAs($this->admin)->get(route('admin.moderation.index'))
+        ->assertInertia(fn ($page) => $page->where('listings.data.0.eligibility.can_hide', true));
+
+    $listing->update(['status' => 'terjual', 'sold_at' => now()]);
+    postHide($this, $this->admin, $listing, ['kode_alasan' => 'M1'])->assertSessionHas('error');
+    expect($listing->fresh()->status)->toBe('terjual')
+        ->and($lapak->fresh()->status)->toBe('aktif');
+
+    $listing->update(['status' => 'aktif', 'sold_at' => null]);
+    $this->admin->forceFill(['role' => 'user'])->save();
+    postHide($this, $this->admin->fresh(), $listing, ['kode_alasan' => 'M1'])->assertForbidden();
+    expect(ModerationAction::count())->toBe(0);
+});
+
+test('H39. kegagalan pembuatan ModerationAction me-rollback listing dan lapak', function () {
+    ['listing' => $listing, 'lapak' => $lapak] = createListingFixture(
+        $this->seller,
+        $this->plan,
+        $this->categoryStandar,
+        $this->brandLenovo,
+    );
+
+    Event::listen('eloquent.creating: '.ModerationAction::class, function () {
+        throw new RuntimeException('Simulasi kegagalan DB');
+    });
+
+    $this->withoutExceptionHandling();
+    expect(fn () => postHide($this, $this->admin, $listing, ['kode_alasan' => 'M1']))
+        ->toThrow(RuntimeException::class);
+
+    expect($listing->fresh()->status)->toBe('aktif')
+        ->and($lapak->fresh()->status)->toBe('aktif')
+        ->and($lapak->fresh()->paused_at)->toBeNull()
+        ->and(ModerationAction::count())->toBe(0);
+});
+
+test('H41-54. dampak setelah hide: katalog, kontak WA, admin detail, summary, seller, scheduler, tanpa notifikasi/banding', function () {
+    $now = now()->startOfSecond();
+    $this->travelTo($now);
+
+    ['listing' => $listing, 'lapak' => $lapak] = createListingFixture(
+        $this->seller,
+        $this->plan,
+        $this->categoryStandar,
+        $this->brandLenovo,
+        ['expires_at' => $now->copy()->addDays(1)],
+    );
+    Inquiry::create(['listing_id' => $listing->id, 'buyer_id' => $this->regularUser->id, 'clicked_at' => now()]);
+
+    postHide($this, $this->admin, $listing, ['kode_alasan' => 'M4', 'catatan' => 'Foto dari internet.'])
+        ->assertSessionHas('success');
+
+    // Publik
+    $this->get(route('catalog.show', $listing))->assertNotFound();
+    $this->actingAs($this->regularUser)->post(route('catalog.contact', $listing))->assertNotFound();
+    $this->get(route('catalog.index'))->assertOk()
+        ->assertInertia(fn ($page) => $page->has('listings.data', 0));
+
+    // Admin: detail, eligibility, aksi terbuka, summary, filter
+    $this->actingAs($this->admin)->get(route('admin.moderation.show', $listing))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->where('listing.status', 'tersembunyi')
+            ->where('listing.eligibility.can_hide', false)
+            ->where('listing.open_moderation_action.kode_alasan', 'M4')
+            ->where('listing.open_moderation_action.admin_name', $this->admin->name));
+
+    $this->actingAs($this->admin)->get(route('admin.moderation.index'))
+        ->assertInertia(fn ($page) => $page
+            ->where('summary.listing_aktif', 0)
+            ->where('summary.listing_tersembunyi', 1)
+            ->where('summary.moderasi_terbuka', 1));
+    $this->actingAs($this->admin)->get(route('admin.moderation.index', ['status' => 'aktif']))
+        ->assertInertia(fn ($page) => $page->has('listings.data', 0));
+    $this->actingAs($this->admin)->get(route('admin.moderation.index', ['status' => 'tersembunyi']))
+        ->assertInertia(fn ($page) => $page->has('listings.data', 1));
+
+    // Penjual: tidak bisa terjual / ganti laptop, tetap bisa memperbaiki listing
+    $this->actingAs($this->seller)->post(route('seller.listings.sold', $listing))->assertForbidden();
+    $this->actingAs($this->seller)->post(route('seller.listings.replace', $listing), [])->assertForbidden();
+    $this->actingAs($this->seller)
+        ->put(route('seller.listings.update', $listing), [
+            'judul' => 'ThinkPad Foto Asli Diperbaiki',
+            'category_id' => $this->categoryStandar->id,
+            'brand_id' => $this->brandLenovo->id,
+            'model' => $listing->model,
+            'prosesor' => $listing->prosesor,
+            'ram_gb' => $listing->ram_gb,
+            'penyimpanan' => $listing->penyimpanan,
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => $listing->harga,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Deskripsi diperbaiki oleh penjual sesudah moderasi.',
+            'no_wa' => '081277889900',
+        ])
+        ->assertSessionHasNoErrors();
+    expect($listing->fresh()->judul)->toBe('ThinkPad Foto Asli Diperbaiki')
+        ->and($listing->inquiries()->count())->toBe(1);
+
+    // Scheduler mengabaikan lapak jeda walau expires_at lewat
+    $this->travelTo($now->copy()->addDays(10));
+    $this->artisan('klik:proses-waktu')->assertSuccessful();
+    expect($lapak->fresh()->status)->toBe('jeda')
+        ->and($listing->fresh()->status)->toBe('tersembunyi')
+        ->and(Notification::count())->toBe(0)
+        ->and(Appeal::count())->toBe(0);
 });

@@ -52,6 +52,9 @@ Route::prefix('admin')->middleware(['auth', 'admin'])->group(function () {
     Route::get('moderasi/{listing}', [AdminModerationController::class, 'show'])
         ->name('admin.moderation.show')
         ->whereNumber('listing');
+    Route::post('moderasi/{listing}/hide', [AdminModerationController::class, 'hide'])
+        ->name('admin.moderation.hide')
+        ->whereNumber('listing');
     Route::get('verifikasi/{user}/ktm', [VerificationController::class, 'ktm'])->name('admin.verifikasi.ktm');
     Route::post('verifikasi/{user}/setujui', [VerificationController::class, 'approve'])->name('admin.verifikasi.approve');
     Route::post('verifikasi/{user}/tolak', [VerificationController::class, 'reject'])->name('admin.verifikasi.reject');

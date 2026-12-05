@@ -1,14 +1,23 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3';
-import { ArrowLeft, Laptop, ShieldAlert } from '@lucide/vue';
+import { ArrowLeft, EyeOff, Laptop, ShieldAlert } from '@lucide/vue';
+import { computed, ref } from 'vue';
 import AdminSidebar from '@/components/admin/AdminSidebar.vue';
+import HideListingDialog from '@/components/admin/HideListingDialog.vue';
 import FlashAlert from '@/components/marketplace/FlashAlert.vue';
 import type { ModerationListingItem } from '@/pages/admin/Moderation.vue';
 import { index as moderationIndex } from '@/routes/admin/moderation';
 
-defineProps<{
+const props = defineProps<{
     listing: ModerationListingItem;
+    reasonOptions: { code: string; label: string; example: string }[];
+    permissions: { can_moderate: boolean };
 }>();
+
+const hideDialogOpen = ref(false);
+const canHide = computed(
+    () => props.permissions.can_moderate && props.listing.eligibility.can_hide
+);
 
 const formatDateTime = (iso: string | null) => {
     if (!iso) {
@@ -56,6 +65,15 @@ const formatDateTime = (iso: string | null) => {
                         </div>
 
                         <div class="flex flex-wrap items-center gap-2">
+                            <button
+                                v-if="canHide"
+                                type="button"
+                                class="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/20 cursor-pointer"
+                                @click="hideDialogOpen = true"
+                            >
+                                <EyeOff class="h-3.5 w-3.5" />
+                                <span>Sembunyikan</span>
+                            </button>
                             <span class="rounded-full border border-[#293443] bg-[#0B1019] px-3 py-1 text-[11px] font-bold uppercase text-white">
                                 Status: {{ listing.status }}
                             </span>
@@ -146,5 +164,11 @@ const formatDateTime = (iso: string | null) => {
                 </div>
             </div>
         </main>
+
+        <HideListingDialog
+            v-model:open="hideDialogOpen"
+            :listing="listing"
+            :reason-options="reasonOptions"
+        />
     </div>
 </template>

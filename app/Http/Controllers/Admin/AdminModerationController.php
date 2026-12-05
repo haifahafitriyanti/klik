@@ -4,13 +4,16 @@ namespace App\Http\Controllers\Admin;
 
 use App\Enums\ModerationReason;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\HideListingRequest;
 use App\Models\Category;
 use App\Models\Listing;
 use App\Models\ListingPhoto;
 use App\Models\ModerationAction;
 use App\Models\User;
 use App\Services\ModerationService;
+use DomainException;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Gate;
@@ -148,6 +151,35 @@ class AdminModerationController extends Controller
                 'can_moderate' => $this->moderationService->canModerate($actor),
             ],
         ]);
+    }
+
+    /**
+     * Sembunyikan listing aktif (FR-50). Seluruh mutasi, locking, dan validasi ulang
+     * kelayakan dilakukan oleh ModerationService::hide di dalam transaksinya.
+     */
+    public function hide(HideListingRequest $request, Listing $listing): RedirectResponse
+    {
+        Gate::authorize('moderate', Listing::class);
+
+        /** @var User $actor */
+        $actor = $request->user();
+
+        try {
+            $this->moderationService->hide(
+                $actor,
+                $listing,
+                (string) $request->validated('kode_alasan'),
+                $request->validated('catatan')
+            );
+        } catch (DomainException $exception) {
+            return redirect()
+                ->back(302, [], route('admin.moderation.show', $listing))
+                ->with('error', $exception->getMessage());
+        }
+
+        return redirect()
+            ->back(302, [], route('admin.moderation.show', $listing))
+            ->with('success', 'Listing berhasil disembunyikan dan masa sewa lapak dijeda.');
     }
 
     /**
