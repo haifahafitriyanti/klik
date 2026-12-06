@@ -161,4 +161,54 @@ class ListingPolicy
 
         return Response::allow();
     }
+
+    /**
+     * Tentukan apakah pengguna berhak melaporkan listing ke antrean admin (PRD FR-44).
+     * Hanya akun mahasiswa pembeli yang telah disetujui, tidak ditangguhkan, bukan admin,
+     * dan bukan pemilik listing sendiri yang diperbolehkan membuat laporan.
+     */
+    public function report(User $user, Listing $listing): bool
+    {
+        if ($user->isAdmin() || ! $user->isApproved() || $user->isSuspended()) {
+            return false;
+        }
+
+        $lapak = $listing->lapak;
+        if (! $lapak instanceof Lapak || (int) $listing->lapak_id !== (int) $lapak->id) {
+            return false;
+        }
+
+        return (int) $lapak->user_id !== (int) $user->id;
+    }
+
+    /**
+     * Evaluasi apakah listing masih sah tayang di katalog publik untuk dapat dilaporkan (PRD FR-04, FR-05, FR-15, FR-44).
+     */
+    public function isReportablePublicState(
+        Listing $listing,
+        ?Lapak $lapak = null,
+        ?User $seller = null,
+        ?CarbonInterface $now = null
+    ): bool {
+        $referenceNow = $now ?? now();
+        $resolvedLapak = $lapak ?? $listing->lapak;
+
+        if (! $resolvedLapak instanceof Lapak || (int) $listing->lapak_id !== (int) $resolvedLapak->id) {
+            return false;
+        }
+
+        if ($listing->status !== 'aktif' || $resolvedLapak->status !== 'aktif' || $resolvedLapak->paused_at !== null) {
+            return false;
+        }
+
+        if ($resolvedLapak->expires_at->lessThanOrEqualTo($referenceNow)) {
+            return false;
+        }
+
+        $resolvedSeller = $seller ?? $resolvedLapak->user;
+
+        return $resolvedSeller instanceof User
+            && $resolvedSeller->isApproved()
+            && ! $resolvedSeller->isSuspended();
+    }
 }

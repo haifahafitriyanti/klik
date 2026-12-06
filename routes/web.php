@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\VerificationController;
 use App\Http\Controllers\Auth\VerificationStatusController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\HomeController;
+use App\Http\Controllers\ListingReportController;
 use App\Http\Controllers\MidtransWebhookController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\RentalCheckoutController;
@@ -21,6 +22,9 @@ Route::get('katalog/{listing}', [CatalogController::class, 'show'])->name('catal
 Route::middleware(['auth', 'approved'])->group(function () {
     Route::post('katalog/{listing}/kontak-wa', [CatalogController::class, 'contactWhatsApp'])
         ->name('catalog.contact')
+        ->whereNumber('listing');
+    Route::post('katalog/{listing}/lapor', [ListingReportController::class, 'store'])
+        ->name('catalog.report')
         ->whereNumber('listing');
 
     Route::get('dashboard', [SellerDashboardController::class, 'index'])

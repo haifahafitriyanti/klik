@@ -26,6 +26,18 @@ class Report extends Model
     public const UPDATED_AT = null;
 
     /**
+     * Daftar status laporan yang masih terhitung aktif (menahan laporan baru oleh pelapor yang sama pada listing yang sama).
+     *
+     * @var list<string>
+     */
+    public const ACTIVE_STATUSES = ['menunggu', 'ditinjau'];
+
+    /**
+     * Batas maksimum panjang karakter catatan tambahan laporan pembeli.
+     */
+    public const MAX_NOTE_LENGTH = 1000;
+
+    /**
      * @var list<string>
      */
     protected $fillable = [
@@ -74,6 +86,6 @@ class Report extends Model
      */
     public function isAktif(): bool
     {
-        return in_array($this->status, ['menunggu', 'ditinjau'], true);
+        return in_array($this->status, self::ACTIVE_STATUSES, true);
     }
 }

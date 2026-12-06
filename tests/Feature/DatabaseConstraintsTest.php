@@ -1,5 +1,6 @@
 <?php
 
+use App\Services\ListingReportService;
 use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -201,16 +202,25 @@ test('hanya satu listing aktif yang diperbolehkan per lapak pada basis data', fu
 })->group('mariadb-constraints');
 
 // ---------------------------------------------------------------------------
-// TEST 2 — Satu laporan aktif per pelapor per listing
+// TEST 2 — Satu laporan aktif per pelapor per listing (FR-44, T-34, T-35)
 // ---------------------------------------------------------------------------
 
 test('hanya satu laporan aktif yang diperbolehkan per pelapor per listing', function () {
     $db = testDb();
     $fix = setupBaseFixture('92002', 'laporan-aktif');
+    $reporterTwoId = dbInsert('users', [
+        'name' => 'Pelapor Kedua Test',
+        'email' => 'laporan-aktif-2@klik-test.local',
+        'password' => bcrypt('secret'),
+        'nim' => '2101092022',
+        'status_verifikasi' => 'disetujui',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
 
     $listingId = makeListing($fix['lapakId'], $fix['catId'], $fix['brandId'], 'HP Pavilion Gaming');
 
-    // Laporan 1 berstatus 'menunggu' → Berhasil
+    // Laporan 1 berstatus 'menunggu' → Berhasil & active_reporter_id terisi otomatis oleh generated STORED column
     $report1Id = dbInsert('reports', [
         'listing_id' => $listingId,
         'reporter_id' => $fix['userId'],
@@ -219,10 +229,15 @@ test('hanya satu laporan aktif yang diperbolehkan per pelapor per listing', func
         'status' => 'menunggu',
         'created_at' => now(),
     ]);
-    expect($report1Id)->toBeGreaterThan(0);
+    $report1Row = $db->table('reports')->where('id', $report1Id)->first();
+    expect($report1Id)->toBeGreaterThan(0)
+        ->and((int) $report1Row->active_reporter_id)->toBe($fix['userId']);
 
-    // Laporan 2 oleh pelapor yang sama pada listing yang sama → Database HARUS menolak
-    expect(function () use ($listingId, $fix) {
+    // Laporan 2 oleh pelapor yang sama pada listing yang sama (baik 'menunggu' maupun 'ditinjau') → DITOLAK oleh uq_reports_one_active_per_user
+    $service = app(ListingReportService::class);
+    $caughtDuplicateException = null;
+
+    try {
         dbInsert('reports', [
             'listing_id' => $listingId,
             'reporter_id' => $fix['userId'],
@@ -231,12 +246,31 @@ test('hanya satu laporan aktif yang diperbolehkan per pelapor per listing', func
             'status' => 'ditinjau',
             'created_at' => now(),
         ]);
-    })->toThrow(QueryException::class);
+    } catch (QueryException $e) {
+        $caughtDuplicateException = $e;
+    }
 
-    // Setelah laporan 1 selesai, active_reporter_id menjadi NULL
+    expect($caughtDuplicateException)->toBeInstanceOf(QueryException::class)
+        ->and($caughtDuplicateException->getMessage())->toContain('uq_reports_one_active_per_user')
+        ->and($service->isUniqueActiveReportViolation($caughtDuplicateException))->toBeTrue();
+
+    // Pelapor berbeda pada listing yang sama → DITERIMA
+    $otherReporterReportId = dbInsert('reports', [
+        'listing_id' => $listingId,
+        'reporter_id' => $reporterTwoId,
+        'alasan' => 'mencurigakan',
+        'catatan' => 'Laporan dari pembeli lain',
+        'status' => 'menunggu',
+        'created_at' => now(),
+    ]);
+    expect($otherReporterReportId)->toBeGreaterThan(0);
+
+    // Setelah laporan 1 selesai, active_reporter_id otomatis menjadi NULL dan baris lama tetap ada sebagai histori
     $db->table('reports')->where('id', $report1Id)->update(['status' => 'selesai']);
+    $finishedRow = $db->table('reports')->where('id', $report1Id)->first();
+    expect($finishedRow->active_reporter_id)->toBeNull();
 
-    // Sekarang pelapor BOLEH mengirim laporan baru
+    // T-35: Sekarang pelapor pertama BOLEH mengirim laporan baru tanpa mengubah status listing/lapak
     $report2Id = dbInsert('reports', [
         'listing_id' => $listingId,
         'reporter_id' => $fix['userId'],
@@ -245,7 +279,28 @@ test('hanya satu laporan aktif yang diperbolehkan per pelapor per listing', func
         'status' => 'menunggu',
         'created_at' => now(),
     ]);
-    expect($report2Id)->toBeGreaterThan(0);
+    expect($report2Id)->toBeGreaterThan(0)
+        ->and($db->table('reports')->where('listing_id', $listingId)->where('reporter_id', $fix['userId'])->count())->toBe(2)
+        ->and($db->table('listings')->where('id', $listingId)->value('status'))->toBe('aktif')
+        ->and($db->table('lapaks')->where('id', $fix['lapakId'])->value('status'))->toBe('aktif');
+
+    // Pastikan QueryException FK lain pada tabel reports TIDAK salah dikenali sebagai pelanggaran uq_reports_one_active_per_user
+    $caughtFkException = null;
+    try {
+        dbInsert('reports', [
+            'listing_id' => 999999999,
+            'reporter_id' => $fix['userId'],
+            'alasan' => 'mencurigakan',
+            'catatan' => 'Listing tidak ada',
+            'status' => 'menunggu',
+            'created_at' => now(),
+        ]);
+    } catch (QueryException $e) {
+        $caughtFkException = $e;
+    }
+
+    expect($caughtFkException)->toBeInstanceOf(QueryException::class)
+        ->and($service->isUniqueActiveReportViolation($caughtFkException))->toBeFalse();
 })->group('mariadb-constraints');
 
 // ---------------------------------------------------------------------------
