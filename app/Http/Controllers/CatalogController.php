@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\ReportReason;
 use App\Http\Requests\CatalogFilterRequest;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Inquiry;
 use App\Models\Listing;
 use App\Models\ListingPhoto;
+use App\Models\Report;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -314,6 +316,18 @@ class CatalogController extends Controller
             && $seller !== null
             && (int) $user->id === (int) $seller->id;
 
+        $isReportEligible = false;
+        $hasActiveReport = false;
+        if ($user !== null && $user->can('report', $item)) {
+            $isReportEligible = true;
+            $hasActiveReport = Report::query()
+                ->where('listing_id', $item->id)
+                ->where('reporter_id', $user->id)
+                ->whereIn('status', Report::ACTIVE_STATUSES)
+                ->exists();
+        }
+        $canReport = $isReportEligible && ! $hasActiveReport;
+
         return Inertia::render('Catalog/Show', [
             'listing' => $detail,
             'contact' => [
@@ -321,6 +335,13 @@ class CatalogController extends Controller
                 'is_owner' => $isOwner,
                 'requires_login' => $user === null,
                 'requires_verification' => $user !== null && ! $isApprovedUser,
+            ],
+            'report' => [
+                'can_report' => $canReport,
+                'has_active_report' => $hasActiveReport,
+                'requires_login' => $user === null,
+                'reason_options' => $canReport ? ReportReason::options() : [],
+                'note_max_length' => Report::MAX_NOTE_LENGTH,
             ],
         ]);
     }

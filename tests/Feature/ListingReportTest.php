@@ -13,6 +13,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
+use Inertia\Testing\AssertableInertia as Assert;
 
 beforeEach(function () {
     $this->travelTo(Carbon::parse('2026-12-06 10:00:00'));
@@ -393,4 +394,112 @@ test('validasi alasan dan catatan ditegakkan dengan pesan Indonesia jelas, rollb
 
     expect(Report::count())->toBe(0)
         ->and($listing->fresh()->status)->toBe('aktif');
+});
+
+test('detail katalog mengirim state formulir laporan sesuai peran tanpa opsi alasan untuk akun yang tidak berhak', function () {
+    ['listing' => $listing] = createReportableListingFixture($this->seller);
+    $rejectedUser = User::factory()->rejected()->create(['nim' => '2101095301']);
+
+    $this->get(route('catalog.show', $listing))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Catalog/Show')
+            ->where('report.can_report', false)
+            ->where('report.has_active_report', false)
+            ->where('report.requires_login', true)
+            ->where('report.reason_options', [])
+            ->where('contact.requires_login', true)
+        );
+
+    $this->actingAs($this->buyerA)
+        ->get(route('catalog.show', $listing))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('report.can_report', true)
+            ->where('report.has_active_report', false)
+            ->where('report.requires_login', false)
+            ->where('report.reason_options', ReportReason::options())
+            ->where('report.note_max_length', Report::MAX_NOTE_LENGTH)
+            ->where('contact.can_contact', true)
+        );
+
+    foreach ([$this->seller, $this->admin, $rejectedUser] as $ineligibleUser) {
+        $this->actingAs($ineligibleUser)
+            ->get(route('catalog.show', $listing))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('report.can_report', false)
+                ->where('report.has_active_report', false)
+                ->where('report.requires_login', false)
+                ->where('report.reason_options', [])
+            );
+    }
+});
+
+test('detail katalog menandai laporan aktif milik pelapor sendiri, tidak membocorkan laporan pelapor lain, dan membuka kembali formulir setelah selesai', function (string $activeStatus) {
+    ['listing' => $listing] = createReportableListingFixture($this->seller);
+
+    $activeReport = Report::factory()->create([
+        'listing_id' => $listing->id,
+        'reporter_id' => $this->buyerA->id,
+        'status' => $activeStatus,
+        'catatan' => 'Catatan pribadi pelapor A',
+    ]);
+
+    $this->actingAs($this->buyerA)
+        ->get(route('catalog.show', $listing))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('report.can_report', false)
+            ->where('report.has_active_report', true)
+            ->where('report.reason_options', [])
+            ->missing('report.reports')
+            ->missing('report.catatan')
+            ->missing('report.reporter_id')
+        );
+
+    $this->actingAs($this->buyerB)
+        ->get(route('catalog.show', $listing))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('report.can_report', true)
+            ->where('report.has_active_report', false)
+        )
+        ->assertDontSee('Catatan pribadi pelapor A');
+
+    $activeReport->update(['status' => 'selesai']);
+
+    $this->actingAs($this->buyerA)
+        ->get(route('catalog.show', $listing))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('report.can_report', true)
+            ->where('report.has_active_report', false)
+            ->where('report.reason_options', ReportReason::options())
+        );
+})->with(['menunggu', 'ditinjau']);
+
+test('pengiriman formulir laporan dari detail katalog mengembalikan halaman yang sama dengan status laporan sedang diproses dan listing tetap tayang', function () {
+    ['lapak' => $lapak, 'listing' => $listing] = createReportableListingFixture($this->seller);
+
+    $this->actingAs($this->buyerA)
+        ->from(route('catalog.show', $listing))
+        ->followingRedirects()
+        ->post(route('catalog.report', $listing), [
+            'alasan' => ReportReason::DescriptionMismatch->value,
+            'catatan' => 'RAM tidak sesuai deskripsi.',
+        ])
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Catalog/Show')
+            ->where('listing.id', $listing->id)
+            ->where('flash.success', 'Laporan listing berhasil dikirim dan akan ditinjau oleh admin.')
+            ->where('report.can_report', false)
+            ->where('report.has_active_report', true)
+            ->where('contact.can_contact', true)
+        );
+
+    expect(Report::where('listing_id', $listing->id)->where('reporter_id', $this->buyerA->id)->count())->toBe(1)
+        ->and($listing->fresh()->status)->toBe('aktif')
+        ->and($lapak->fresh()->status)->toBe('aktif');
 });

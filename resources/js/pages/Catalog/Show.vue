@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
+import FlashAlert from '@/components/marketplace/FlashAlert.vue';
 import MarketplaceFooter from '@/components/marketplace/MarketplaceFooter.vue';
 import MarketplaceNavbar from '@/components/marketplace/MarketplaceNavbar.vue';
+import ReportListingDialog from '@/components/marketplace/ReportListingDialog.vue';
 import { dashboard, login, register } from '@/routes';
 import { contact as catalogContact } from '@/routes/catalog';
 import { status as verificationStatus } from '@/routes/verification';
-import type { MarketplaceContactState, MarketplaceListingDetail } from '@/types';
+import type { MarketplaceContactState, MarketplaceListingDetail, MarketplaceReportState } from '@/types';
 
 interface Props {
     listing: MarketplaceListingDetail;
     contact: MarketplaceContactState;
+    report: MarketplaceReportState;
 }
 
 const props = defineProps<Props>();
@@ -18,6 +21,16 @@ const props = defineProps<Props>();
 // State Galeri Foto Aktif (Index Foto)
 const activePhotoIndex = ref(0);
 const isContacting = ref(false);
+const isReportDialogOpen = ref(false);
+
+watch(
+    () => props.report.can_report,
+    (canReport) => {
+        if (!canReport) {
+            isReportDialogOpen.value = false;
+        }
+    },
+);
 
 const handleContactWhatsApp = () => {
     if (!props.contact.can_contact || isContacting.value) {
@@ -126,6 +139,8 @@ const sellerStatusLabel = computed(() => {
         <!-- 3. Konten Utama Halaman Detail -->
         <main class="relative z-10 grow px-6 sm:px-8 lg:px-12 xl:px-16 py-8 sm:py-12">
             <div class="mx-auto w-full max-w-[1600px]">
+                <FlashAlert />
+
                 <!-- Tombol Kembali & Info Singkat Bar -->
                 <div class="mb-8 flex flex-wrap items-center justify-between gap-4">
                     <Link
@@ -511,6 +526,59 @@ const sellerStatusLabel = computed(() => {
                                 </div>
                             </template>
                         </div>
+
+                        <!-- Card Lapor Listing (FR-44) -->
+                        <div
+                            v-if="report.can_report || report.has_active_report || report.requires_login"
+                            class="rounded-3xl border border-white/10 bg-[#0E1522]/90 p-6 sm:p-7 backdrop-blur-xl shadow-lg"
+                        >
+                            <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-amber-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2z" />
+                                </svg>
+                                Ada yang janggal dengan listing ini?
+                            </h3>
+
+                            <template v-if="report.has_active_report">
+                                <div class="mt-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-200 leading-relaxed" role="status">
+                                    Laporan Anda untuk listing ini sedang diproses oleh admin. Anda dapat melapor kembali setelah laporan tersebut selesai ditinjau.
+                                </div>
+                            </template>
+
+                            <template v-else-if="report.can_report">
+                                <p class="mt-2 text-xs text-[#A4AEBB] leading-relaxed">
+                                    Laporkan jika laptop sudah tidak tersedia, tidak sesuai deskripsi, atau terlihat mencurigakan. Admin akan meninjau laporan Anda.
+                                </p>
+                                <button
+                                    type="button"
+                                    class="mt-4 w-full flex items-center justify-center gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 py-2.5 px-4 text-xs font-bold text-amber-200 transition hover:bg-amber-500/20 cursor-pointer"
+                                    @click="isReportDialogOpen = true"
+                                >
+                                    Lapor Listing
+                                </button>
+                            </template>
+
+                            <template v-else-if="report.requires_login">
+                                <p class="mt-2 text-xs text-[#A4AEBB] leading-relaxed">
+                                    Masuk dengan akun mahasiswa terverifikasi untuk melaporkan listing yang tidak tersedia, tidak sesuai, atau mencurigakan.
+                                </p>
+                                <Link
+                                    :href="login()"
+                                    class="mt-4 w-full flex items-center justify-center rounded-xl border border-white/10 bg-white/5 py-2.5 px-4 text-xs font-semibold text-white/80 transition hover:border-amber-400/40 hover:text-white"
+                                >
+                                    Masuk untuk Melaporkan
+                                </Link>
+                            </template>
+                        </div>
+
+                        <ReportListingDialog
+                            v-if="report.can_report"
+                            v-model:open="isReportDialogOpen"
+                            :listing-id="listing.id"
+                            :listing-title="listing.judul"
+                            :reason-options="report.reason_options"
+                            :note-max-length="report.note_max_length"
+                        />
                     </div>
                 </div>
             </div>

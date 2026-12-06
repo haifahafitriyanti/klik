@@ -80,6 +80,19 @@ export interface MarketplaceContactState {
     requires_verification: boolean;
 }
 
+export interface MarketplaceReportReasonOption {
+    value: string;
+    label: string;
+}
+
+export interface MarketplaceReportState {
+    can_report: boolean;
+    has_active_report: boolean;
+    requires_login: boolean;
+    reason_options: MarketplaceReportReasonOption[];
+    note_max_length: number;
+}
+
 export interface MarketplaceListingDetail {
     id: number;
     judul: string;
