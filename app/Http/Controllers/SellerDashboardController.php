@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\ModerationReason;
 use App\Http\Requests\ReplaceLaptopRequest;
 use App\Http\Requests\UpdateListingRequest;
 use App\Models\Brand;
@@ -9,7 +10,11 @@ use App\Models\Category;
 use App\Models\Lapak;
 use App\Models\Listing;
 use App\Models\ListingPhoto;
+use App\Models\ModerationAction;
+use App\Models\User;
 use App\Policies\ListingPolicy;
+use App\Services\ModerationService;
+use Carbon\CarbonInterface;
 use DomainException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
@@ -30,55 +35,134 @@ use Throwable;
 class SellerDashboardController extends Controller
 {
     /**
-     * Tampilkan Dashboard Penjual (FR-32, FR-34, FR-35).
-     * Menampilkan daftar lapak, listing aktif, riwayat, sisa masa sewa, dan status lapak.
+     * Tampilkan Dashboard Penjual (FR-32, FR-33, FR-34, FR-35, FR-38, FR-42, FR-50..52, FR-59).
+     * Memisahkan listing aktif, listing tersembunyi pada lapak jeda (beserta alasan moderasi & sisa sewa beku),
+     * dan riwayat listing (terjual/kedaluwarsa) tanpa N+1 query atau kebocoran data internal.
      */
     public function index(Request $request): Response
     {
+        /** @var User $user */
         $user = $request->user();
+        $now = Carbon::now();
+        $policy = app(ListingPolicy::class);
+        $isSellerEligible = $user->isApproved() && ! $user->isSuspended();
 
-        // Ambil seluruh lapak milik pengguna beserta relasi listing dan paket
+        // Ambil seluruh lapak milik pengguna beserta relasi listing, paket, dan aksi moderasi terbuka
         $lapaks = Lapak::query()
             ->where('user_id', $user->id)
             ->with([
                 'plan:id,nama,durasi_hari',
-                'listings' => function ($query) {
-                    $query->with(['category:id,nama', 'brand:id,nama', 'photos:id,listing_id,path'])
+                'listings' => function ($query): void {
+                    $query->with([
+                        'category:id,nama',
+                        'brand:id,nama',
+                        'photos:id,listing_id,path',
+                        'moderationActions' => function ($actionQuery): void {
+                            $actionQuery->select([
+                                'id',
+                                'listing_id',
+                                'kode_alasan',
+                                'alasan',
+                                'hidden_at',
+                                'status',
+                            ])
+                                ->whereIn('status', ModerationService::OPEN_ACTION_STATUSES)
+                                ->orderByDesc('id');
+                        },
+                    ])
                         ->withCount('inquiries')
                         ->latest('id');
                 },
             ])
             ->latest('id')
             ->get()
-            ->map(function (Lapak $lapak) {
-                $now = Carbon::now();
-                $isExpired = $lapak->expires_at->isPast();
+            ->map(function (Lapak $lapak) use ($policy, $now, $isSellerEligible): array {
+                $isPaused = $lapak->status === 'jeda';
+                $hasValidPause = $isPaused
+                    && $lapak->paused_at !== null
+                    && $lapak->paused_at->lessThanOrEqualTo($now)
+                    && $lapak->paused_at->lessThan($lapak->expires_at);
 
-                // Hitung sisa hari sewa
-                $sisaHari = ! $isExpired ? (int) $now->diffInDays($lapak->expires_at, false) : 0;
-                if ($sisaHari === 0 && ! $isExpired) {
-                    $sisaHari = 1; // Hari terakhir
+                if ($lapak->status === 'aktif') {
+                    $isExpired = $lapak->expires_at->lessThanOrEqualTo($now);
+                    $sisaDetik = (! $isExpired && $lapak->paused_at === null)
+                        ? max(0, (int) $now->diffInSeconds($lapak->expires_at, false))
+                        : 0;
+                } elseif ($isPaused) {
+                    // Status jeda tidak pernah dilabeli habis; sisa sewa dibekukan dari (expires_at - paused_at)
+                    $isExpired = false;
+                    $sisaDetik = $hasValidPause
+                        ? max(0, (int) $lapak->paused_at->diffInSeconds($lapak->expires_at, false))
+                        : 0;
+                } else {
+                    $isExpired = $lapak->status === 'habis' || $lapak->expires_at->lessThanOrEqualTo($now);
+                    $sisaDetik = 0;
                 }
 
+                // Pembulatan hari konsisten dengan mekanisme existing: hari penuh tersisa (intdiv 86.400 detik),
+                // dengan minimum 1 hari selama masih terdapat sisa detik positif (< 24 jam dianggap hari terakhir).
+                $sisaHari = $sisaDetik > 0 ? max(1, intdiv($sisaDetik, 86400)) : 0;
+
+                /** @var Listing|null $activeListing */
                 $activeListing = $lapak->listings->firstWhere('status', 'aktif');
-                $historyListings = $lapak->listings->where('status', '!=', 'aktif')->values();
+
+                /** @var Listing|null $hiddenListing */
+                $hiddenListing = ($isPaused && $activeListing === null)
+                    ? $lapak->listings->firstWhere('status', 'tersembunyi')
+                    : null;
+
+                $managedIds = array_values(array_filter([
+                    $activeListing?->id,
+                    $hiddenListing?->id,
+                ]));
+
+                $historyListings = $lapak->listings
+                    ->reject(fn (Listing $l): bool => in_array($l->id, $managedIds, true))
+                    ->values();
+
+                $hasAnyHiddenListing = $lapak->listings->contains(
+                    fn (Listing $l): bool => $l->status === 'tersembunyi'
+                );
+
+                /** @var Listing|null $latestListing */
+                $latestListing = $lapak->listings->first();
+                $canReplace = $isSellerEligible
+                    && $lapak->status === 'aktif'
+                    && $lapak->paused_at === null
+                    && ! $isExpired
+                    && $activeListing === null
+                    && ! $hasAnyHiddenListing
+                    && $latestListing instanceof Listing
+                    && $latestListing->status === 'terjual';
 
                 return [
                     'id' => $lapak->id,
                     'status' => $lapak->status,
                     'is_expired' => $isExpired,
+                    'is_paused' => $isPaused,
+                    'has_valid_pause' => $hasValidPause,
                     'sisa_hari' => $sisaHari,
+                    'sisa_detik' => $sisaDetik,
                     'durasi_hari' => $lapak->durasi_hari,
                     'harga_saat_beli' => $lapak->harga_saat_beli,
                     'harga_formatted' => 'Rp'.number_format($lapak->harga_saat_beli, 0, ',', '.'),
                     'started_at' => $lapak->started_at->toISOString(),
                     'expires_at' => $lapak->expires_at->toISOString(),
+                    'paused_at' => $lapak->paused_at?->toISOString(),
+                    'can_replace' => $canReplace,
                     'plan' => [
                         'id' => $lapak->plan->id,
                         'nama' => $lapak->plan->nama ?? 'Paket Sewa',
                     ],
-                    'active_listing' => $activeListing ? $this->transformListing($activeListing) : null,
-                    'history_listings' => $historyListings->map(fn ($l) => $this->transformListing($l)),
+                    'active_listing' => $activeListing
+                        ? $this->transformListing($activeListing, $lapak, $policy, $now, $isSellerEligible)
+                        : null,
+                    'hidden_listing' => $hiddenListing
+                        ? $this->transformListing($hiddenListing, $lapak, $policy, $now, $isSellerEligible, includeModeration: true)
+                        : null,
+                    'history_listings' => $historyListings->map(
+                        fn (Listing $l): array => $this->transformListing($l, $lapak, $policy, $now, $isSellerEligible)
+                    ),
                 ];
             });
 
@@ -544,9 +628,22 @@ class SellerDashboardController extends Controller
      *
      * @return array<string, mixed>
      */
-    protected function transformListing(Listing $listing): array
-    {
-        return [
+    protected function transformListing(
+        Listing $listing,
+        Lapak $lapak,
+        ListingPolicy $policy,
+        Carbon $now,
+        bool $isSellerEligible,
+        bool $includeModeration = false
+    ): array {
+        $canEdit = $isSellerEligible && $policy->isEditableState($listing, $lapak, $now);
+        $canMarkSold = $isSellerEligible
+            && $lapak->status === 'aktif'
+            && $lapak->paused_at === null
+            && $lapak->expires_at->greaterThan($now)
+            && $listing->status === 'aktif';
+
+        $data = [
             'id' => $listing->id,
             'lapak_id' => $listing->lapak_id,
             'judul' => $listing->judul,
@@ -568,6 +665,8 @@ class SellerDashboardController extends Controller
             'no_wa' => $listing->no_wa,
             'status' => $listing->status,
             'inquiries_count' => (int) ($listing->inquiries_count ?? 0),
+            'can_edit' => $canEdit,
+            'can_mark_sold' => $canMarkSold,
             'sold_at' => $listing->sold_at?->toISOString(),
             'created_at' => $listing->created_at?->toISOString(),
             'photos' => $listing->photos
@@ -585,5 +684,46 @@ class SellerDashboardController extends Controller
                 ->filter()
                 ->values(),
         ];
+
+        if ($includeModeration) {
+            $openActions = $listing->moderationActions;
+
+            if ($openActions->count() === 1) {
+                /** @var ModerationAction $openAction */
+                $openAction = $openActions->first();
+                $reasonEnum = ModerationReason::tryFrom((string) $openAction->kode_alasan);
+
+                $data['moderation'] = [
+                    'has_valid_open_action' => true,
+                    'kode_alasan' => $openAction->kode_alasan,
+                    'label_alasan' => $reasonEnum?->label(),
+                    'alasan' => $openAction->alasan,
+                    'hidden_at' => $openAction->hidden_at->toISOString(),
+                    'hidden_at_formatted' => $this->formatModerationTimestamp($openAction->hidden_at),
+                    'status' => $openAction->status,
+                ];
+            } else {
+                // Fallback netral apabila tidak ada atau terdapat lebih dari satu tindakan terbuka yang ambigu
+                $data['moderation'] = [
+                    'has_valid_open_action' => false,
+                    'kode_alasan' => null,
+                    'label_alasan' => null,
+                    'alasan' => null,
+                    'hidden_at' => null,
+                    'hidden_at_formatted' => null,
+                    'status' => null,
+                ];
+            }
+        }
+
+        return $data;
+    }
+
+    /**
+     * Format waktu moderasi ke Bahasa Indonesia yang konsisten dengan tampilan notifikasi.
+     */
+    protected function formatModerationTimestamp(CarbonInterface $timestamp): string
+    {
+        return $timestamp->copy()->locale('id')->translatedFormat('d F Y, H:i').' WIB';
     }
 }

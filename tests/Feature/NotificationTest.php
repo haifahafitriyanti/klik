@@ -1,8 +1,12 @@
 <?php
 
+use App\Models\Lapak;
+use App\Models\Listing;
 use App\Models\Notification;
 use App\Models\User;
+use App\Services\ModerationService;
 use App\Services\NotificationService;
+use Illuminate\Support\Carbon;
 use Inertia\Testing\AssertableInertia as Assert;
 
 beforeEach(function () {
@@ -185,4 +189,122 @@ test('NotificationService dapat membuat notifikasi dengan tipe dan referensi yan
 
     expect($notif4->tipe)->toBe('lapak_closed')
         ->and($notif4->ref_id)->toBe(2);
+});
+
+test('notifikasi hide dan restore moderasi tampil pada halaman notifikasi penjual dengan tautan dashboard, unread count akurat, mark-as-read, serta terisolasi dari pengguna lain', function () {
+    $hideTime = Carbon::parse('2026-12-03 09:00:00');
+    $this->travelTo($hideTime);
+
+    $admin = User::factory()->admin()->verified()->create([
+        'name' => 'Admin Moderasi Internal',
+        'nim' => '2101099001',
+        'is_suspended' => false,
+    ]);
+
+    $lapak = Lapak::factory()->aktif()->create([
+        'user_id' => $this->userA->id,
+        'expires_at' => Carbon::parse('2026-12-15 09:00:00'),
+        'paused_at' => null,
+    ]);
+
+    $listing = Listing::factory()->aktif()->create([
+        'lapak_id' => $lapak->id,
+        'judul' => 'Lenovo Legion 5 Pro RTX',
+    ]);
+
+    $moderationService = app(ModerationService::class);
+
+    // 1. Admin melakukan hide dengan catatan yang mengandung karakter HTML
+    $action = $moderationService->hide(
+        $admin,
+        $listing,
+        'M2',
+        'Foto layar <b>berbeda</b> dengan deskripsi <script>alert(1)</script>'
+    );
+
+    // 2. Majukan 2 hari -> restore (expires_at baru: 17 Desember 2026, 09:00 WIB)
+    $this->travelTo(Carbon::parse('2026-12-05 09:00:00'));
+    $moderationService->restore($admin, $listing->fresh(), $action->id);
+
+    // 3. Penjual (User A) membuka halaman notifikasi -> 2 belum dibaca, terbaru di atas (restore lalu hide)
+    $sellerResponse = $this->actingAs($this->userA)->get(route('notifications.index'));
+    $sellerResponse->assertOk();
+    $sellerResponse->assertInertia(fn (Assert $page) => $page
+        ->component('Notifications/Index')
+        ->where('unreadCount', 2)
+        ->where('auth.unread_notifications_count', 2)
+        ->has('notifications.data', 2)
+        ->where('notifications.data.0.tipe', NotificationService::TYPE_LISTING_RESTORED)
+        ->where('notifications.data.0.ref_id', $listing->id)
+        ->where('notifications.data.0.dibaca', false)
+        ->where('notifications.data.0.action_url', '/dashboard')
+        ->where('notifications.data.0.action_label', 'Buka Dashboard Penjual')
+        ->where('notifications.data.0.pesan', fn (string $pesan): bool => str_contains($pesan, 'Lenovo Legion 5 Pro RTX')
+            && str_contains($pesan, '17 Desember 2026, 09:00 WIB')
+            && ! str_contains($pesan, $admin->name))
+        ->where('notifications.data.1.tipe', NotificationService::TYPE_LISTING_HIDDEN)
+        ->where('notifications.data.1.ref_id', $listing->id)
+        ->where('notifications.data.1.dibaca', false)
+        ->where('notifications.data.1.action_url', '/dashboard')
+        ->where('notifications.data.1.action_label', 'Buka Dashboard Penjual')
+        ->where('notifications.data.1.pesan', fn (string $pesan): bool => str_contains($pesan, 'Lenovo Legion 5 Pro RTX')
+            && str_contains($pesan, 'M2')
+            && str_contains($pesan, 'Spesifikasi atau kondisi menyesatkan')
+            && ! str_contains($pesan, '<script>')
+            && ! str_contains($pesan, '<b>')
+            && ! str_contains($pesan, $admin->name))
+    );
+
+    $hideNotif = Notification::where('tipe', NotificationService::TYPE_LISTING_HIDDEN)->sole();
+    $restoreNotif = Notification::where('tipe', NotificationService::TYPE_LISTING_RESTORED)->sole();
+
+    // 4. Pengguna lain (User B) dan Admin tidak melihat notifikasi milik penjual serta dilarang menandai dibaca (403)
+    $this->actingAs($this->userB)
+        ->get(route('notifications.index'))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('unreadCount', 0)
+            ->has('notifications.data', 0)
+        );
+
+    $this->actingAs($admin)
+        ->get(route('notifications.index'))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('unreadCount', 0)
+            ->has('notifications.data', 0)
+        );
+
+    $this->actingAs($this->userB)
+        ->post(route('notifications.markAsRead', $hideNotif))
+        ->assertForbidden();
+    $this->actingAs($admin)
+        ->post(route('notifications.markAsRead', $restoreNotif))
+        ->assertForbidden();
+
+    expect($hideNotif->fresh()->dibaca)->toBeFalse()
+        ->and($restoreNotif->fresh()->dibaca)->toBeFalse();
+
+    // 5. Penjual menandai satu notifikasi dibaca -> unreadCount turun menjadi 1, lalu tandai semua -> 0
+    $this->actingAs($this->userA)
+        ->post(route('notifications.markAsRead', $hideNotif))
+        ->assertRedirect();
+
+    $this->actingAs($this->userA)
+        ->get(route('notifications.index'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('unreadCount', 1)
+            ->where('auth.unread_notifications_count', 1)
+        );
+
+    $this->actingAs($this->userA)
+        ->post(route('notifications.markAllAsRead'))
+        ->assertRedirect();
+
+    $this->actingAs($this->userA)
+        ->get(route('notifications.index'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('unreadCount', 0)
+            ->where('auth.unread_notifications_count', 0)
+        );
 });

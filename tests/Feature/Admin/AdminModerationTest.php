@@ -14,6 +14,7 @@ use App\Models\Plan;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\ModerationService;
+use App\Services\NotificationService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
@@ -593,7 +594,15 @@ test('H1-14. admin aktif berhasil hide listing via endpoint dan state database k
         ->and($action->resolved_at)->toBeNull()
         ->and($action->resolved_by)->toBeNull()
         ->and(Appeal::count())->toBe(0)
-        ->and(Notification::count())->toBe(0);
+        ->and(Notification::count())->toBe(1);
+
+    $notif = Notification::sole();
+    expect($notif->user_id)->toBe($this->seller->id)
+        ->and($notif->tipe)->toBe(NotificationService::TYPE_LISTING_HIDDEN)
+        ->and($notif->ref_id)->toBe($listing->id)
+        ->and($notif->pesan)->toContain('ThinkPad Target Hide')
+        ->and($notif->pesan)->toContain('M2')
+        ->and($notif->pesan)->toContain('RAM di foto 8GB, deskripsi 16GB.');
 });
 
 test('H2-5. setiap kode M1-M8 valid, catatan kosong atau whitespace diterima dan hanya memakai label resmi', function () {
@@ -633,6 +642,7 @@ test('H15-23. validasi menolak input tidak sah tanpa mengubah database dan menga
         ->assertSessionHasErrors('catatan');
 
     expect(ModerationAction::count())->toBe(0)
+        ->and(Notification::count())->toBe(0)
         ->and($listing->fresh()->status)->toBe('aktif')
         ->and($lapak->fresh()->status)->toBe('aktif');
 
@@ -680,6 +690,7 @@ test('H24-29. otorisasi endpoint hide: guest, user, penjual sendiri, admin ditan
     $this->actingAs($this->admin)->get('/admin/moderasi/'.$listing->id.'/hide')->assertStatus(405);
 
     expect(ModerationAction::count())->toBe(0)
+        ->and(Notification::count())->toBe(0)
         ->and($listing->fresh()->status)->toBe('aktif');
 });
 
@@ -732,6 +743,7 @@ test('H30-38 & 40. listing/lapak tidak memenuhi syarat ditolak dengan flash erro
     postHide($this, $secondAdmin, $listing, ['kode_alasan' => 'M2'])->assertSessionHas('error');
 
     expect(ModerationAction::where('listing_id', $listing->id)->count())->toBe(1)
+        ->and(Notification::where('ref_id', $listing->id)->count())->toBe(1)
         ->and($lapak->fresh()->paused_at->equalTo($firstPausedAt))->toBeTrue();
 });
 
@@ -776,7 +788,8 @@ test('H39. kegagalan pembuatan ModerationAction me-rollback listing dan lapak', 
     expect($listing->fresh()->status)->toBe('aktif')
         ->and($lapak->fresh()->status)->toBe('aktif')
         ->and($lapak->fresh()->paused_at)->toBeNull()
-        ->and(ModerationAction::count())->toBe(0);
+        ->and(ModerationAction::count())->toBe(0)
+        ->and(Notification::count())->toBe(0);
 });
 
 test('H41-54. dampak setelah hide: katalog, kontak WA, admin detail, summary, seller, scheduler, tanpa notifikasi/banding', function () {
@@ -843,12 +856,13 @@ test('H41-54. dampak setelah hide: katalog, kontak WA, admin detail, summary, se
     expect($listing->fresh()->judul)->toBe('ThinkPad Foto Asli Diperbaiki')
         ->and($listing->inquiries()->count())->toBe(1);
 
-    // Scheduler mengabaikan lapak jeda walau expires_at lewat
+    // Scheduler mengabaikan lapak jeda walau expires_at lewat (hanya 1 notifikasi hide awal, 0 notifikasi scheduler)
     $this->travelTo($now->copy()->addDays(10));
     $this->artisan('klik:proses-waktu')->assertSuccessful();
     expect($lapak->fresh()->status)->toBe('jeda')
         ->and($listing->fresh()->status)->toBe('tersembunyi')
-        ->and(Notification::count())->toBe(0)
+        ->and(Notification::count())->toBe(1)
+        ->and(Notification::where('tipe', NotificationService::TYPE_LISTING_HIDDEN)->count())->toBe(1)
         ->and(Appeal::count())->toBe(0);
 });
 
@@ -913,7 +927,9 @@ test('R1. admin sah memulihkan listing, masa sewa bergeser sekali, audit dan rem
         ->and($action->kode_alasan)->toBe('M1')
         ->and($action->resolved_by)->toBe($restorer->id)
         ->and($action->resolved_at->equalTo(now()))->toBeTrue()
-        ->and(Notification::count())->toBe(0)
+        ->and(Notification::count())->toBe(2)
+        ->and(Notification::where('user_id', $this->seller->id)->where('tipe', NotificationService::TYPE_LISTING_HIDDEN)->count())->toBe(1)
+        ->and(Notification::where('user_id', $this->seller->id)->where('tipe', NotificationService::TYPE_LISTING_RESTORED)->count())->toBe(1)
         ->and(Appeal::count())->toBe(0);
 });
 
@@ -936,7 +952,8 @@ test('R2. otorisasi restore: guest, user, penjual, admin ditangguhkan, dan GET d
     expect($listing->fresh()->status)->toBe('tersembunyi')
         ->and($lapak->fresh()->status)->toBe('jeda')
         ->and($action->fresh()->status)->toBe('menunggu')
-        ->and($action->fresh()->resolved_by)->toBeNull();
+        ->and($action->fresh()->resolved_by)->toBeNull()
+        ->and(Notification::where('tipe', NotificationService::TYPE_LISTING_RESTORED)->count())->toBe(0);
 });
 
 test('R3. moderation_action_id wajib, valid, milik listing target, dan siklus terbuka', function () {
@@ -1046,7 +1063,8 @@ test('R6. domain error menghasilkan flash error tanpa sukses dan kegagalan trans
     expect($listing->fresh()->status)->toBe('tersembunyi')
         ->and($lapak->fresh()->status)->toBe('jeda')
         ->and($lapak->fresh()->paused_at->equalTo($pausedAt))->toBeTrue()
-        ->and($action->fresh()->status)->toBe('menunggu');
+        ->and($action->fresh()->status)->toBe('menunggu')
+        ->and(Notification::where('tipe', NotificationService::TYPE_LISTING_RESTORED)->count())->toBe(0);
 });
 
 test('R7. riwayat beberapa siklus tampil terbaru dahulu dengan aktor hide dan restore benar serta fallback netral', function () {

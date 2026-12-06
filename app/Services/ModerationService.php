@@ -24,6 +24,10 @@ use Illuminate\Support\Facades\DB;
  */
 class ModerationService
 {
+    public function __construct(
+        protected NotificationService $notificationService
+    ) {}
+
     /**
      * Batas maksimum panjang karakter catatan tambahan moderasi dari admin.
      */
@@ -284,7 +288,8 @@ class ModerationService
     ): ModerationAction {
         $admin = $this->assertAdminActor($actor);
         $reason = $this->resolveReason($reasonCode);
-        $formattedReason = $this->formatReasonText($reason, $note);
+        $cleanNote = $this->normalizeNote($note);
+        $formattedReason = $this->formatReasonText($reason, $cleanNote);
 
         if ($listing instanceof Listing) {
             $listingId = (int) $listing->id;
@@ -298,7 +303,7 @@ class ModerationService
             $initialLapakId = (int) $foundLapakId;
         }
 
-        return DB::transaction(function () use ($admin, $listingId, $initialLapakId, $reason, $formattedReason): ModerationAction {
+        return DB::transaction(function () use ($admin, $listingId, $initialLapakId, $reason, $cleanNote, $formattedReason): ModerationAction {
             // 1. Kunci baris Lapak terlebih dahulu (urutan kanonik ke-1)
             /** @var Lapak|null $lockedLapak */
             $lockedLapak = Lapak::query()
@@ -352,7 +357,7 @@ class ModerationService
             ]);
 
             // 8. Catat satu baris ModerationAction terbuka (response_deadline +72 jam hanya pemenuhan NOT NULL di Minggu 8)
-            return ModerationAction::create([
+            $moderationAction = ModerationAction::create([
                 'listing_id' => $lockedListing->id,
                 'admin_id' => $freshAdmin->id,
                 'kode_alasan' => $reason->value,
@@ -362,6 +367,16 @@ class ModerationService
                 'status' => 'menunggu',
                 'resolved_at' => null,
             ]);
+
+            // 9. Buat tepat satu notifikasi in-app kepada pemilik lapak dalam transaksi & koneksi DB yang sama (FR-51, FR-70)
+            $this->notificationService->create(
+                $lockedLapak->user_id,
+                NotificationService::TYPE_LISTING_HIDDEN,
+                $lockedListing->id,
+                $this->buildHideNotificationMessage($lockedListing, $reason, $cleanNote)
+            );
+
+            return $moderationAction;
         });
     }
 
@@ -671,6 +686,14 @@ class ModerationService
                     'resolved_by' => $freshAdmin->id,
                 ]);
 
+                // 10. Buat tepat satu notifikasi pemulihan memakai expires_at final backend dalam transaksi & koneksi DB yang sama (FR-70)
+                $this->notificationService->create(
+                    $lockedLapak->user_id,
+                    NotificationService::TYPE_LISTING_RESTORED,
+                    $lockedListing->id,
+                    $this->buildRestoreNotificationMessage($lockedListing, $lockedLapak->expires_at)
+                );
+
                 return $openAction->fresh() ?? $openAction;
             });
         } catch (QueryException $e) {
@@ -698,5 +721,55 @@ class ModerationService
         return str_contains($message, 'uq_listings_active_lapak_id')
             || str_contains($message, 'listings.active_lapak_id')
             || str_contains($message, 'active_lapak_id');
+    }
+
+    /**
+     * Bentuk pesan notifikasi in-app Bahasa Indonesia saat listing disembunyikan (PRD FR-51, FR-70).
+     * Tidak menyertakan countdown atau instruksi banding karena merupakan cakupan Minggu 9.
+     */
+    protected function buildHideNotificationMessage(
+        Listing $listing,
+        ModerationReason $reason,
+        ?string $cleanNote
+    ): string {
+        $judul = trim(preg_replace('/\s+/u', ' ', strip_tags((string) $listing->judul)) ?? '');
+        $officialLabel = rtrim($reason->label(), '.');
+        $dashboardPath = route('dashboard', [], false);
+
+        $parts = [
+            "Listing laptop \"{$judul}\" telah disembunyikan oleh admin.",
+            "Alasan moderasi ({$reason->value}): {$officialLabel}.",
+        ];
+
+        if ($cleanNote !== null) {
+            $noteSentence = preg_match('/[.!?]$/u', $cleanNote) === 1
+                ? $cleanNote
+                : "{$cleanNote}.";
+            $parts[] = "Catatan tambahan: {$noteSentence}";
+        }
+
+        $parts[] = 'Masa sewa lapak Anda dijeda sementara selama listing disembunyikan.';
+        $parts[] = "Anda dapat memperbaiki data listing melalui Dashboard Penjual ({$dashboardPath}).";
+
+        return implode(' ', $parts);
+    }
+
+    /**
+     * Bentuk pesan notifikasi in-app Bahasa Indonesia saat listing dipulihkan (PRD FR-52, FR-70).
+     * Menggunakan nilai tanggal berakhir sewa final dari backend tanpa menghitung ulang.
+     */
+    protected function buildRestoreNotificationMessage(
+        Listing $listing,
+        CarbonInterface $adjustedExpiresAt
+    ): string {
+        $judul = trim(preg_replace('/\s+/u', ' ', strip_tags((string) $listing->judul)) ?? '');
+        $formattedExpiry = $adjustedExpiresAt->copy()->locale('id')->translatedFormat('d F Y, H:i').' WIB';
+        $dashboardPath = route('dashboard', [], false);
+
+        return implode(' ', [
+            "Listing laptop \"{$judul}\" telah dipulihkan oleh admin.",
+            "Masa sewa lapak Anda kembali dilanjutkan dan berlaku hingga {$formattedExpiry}.",
+            "Silakan kelola listing Anda melalui Dashboard Penjual ({$dashboardPath}).",
+        ]);
     }
 }

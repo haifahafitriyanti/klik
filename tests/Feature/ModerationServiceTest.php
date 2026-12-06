@@ -17,6 +17,7 @@ use App\Services\ModerationService;
 use App\Services\NotificationService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 
@@ -154,8 +155,14 @@ test('1-14 & 31-35. admin berhasil melakukan hide listing aktif, membekukan lapa
         ->and($action->status)->toBe('menunggu')
         ->and($action->resolved_at)->toBeNull()
         ->and(Appeal::count())->toBe(0)
-        ->and(Notification::count())->toBe(0)
+        ->and(Notification::count())->toBe(1)
         ->and($tx->status)->toBe('paid');
+
+    $firstNotif = Notification::sole();
+    expect($firstNotif->user_id)->toBe($this->seller->id)
+        ->and($firstNotif->tipe)->toBe(NotificationService::TYPE_LISTING_HIDDEN)
+        ->and($firstNotif->ref_id)->toBe($listing->id)
+        ->and($firstNotif->dibaca)->toBeFalse();
 
     // 31-32: Inquiry dan foto tetap tersedia
     $this->assertDatabaseHas('inquiries', ['id' => $inquiry->id, 'listing_id' => $listing->id]);
@@ -294,7 +301,8 @@ test('15-26. hide menolak non-admin, admin suspended, serta seluruh status listi
         'status' => 'menunggu',
     ]);
     expect(fn () => $this->service->hide($this->admin, $validListing, 'M3'))->toThrow(DomainException::class);
-    expect(ModerationAction::where('listing_id', $validListing->id)->count())->toBe(1);
+    expect(ModerationAction::where('listing_id', $validListing->id)->count())->toBe(1)
+        ->and(Notification::count())->toBe(0);
 });
 
 // ---------------------------------------------------------------------------
@@ -329,6 +337,7 @@ test('27-30. hide berulang dicegah tanpa menimpa paused_at dan kegagalan pencata
     $firstAction->refresh();
 
     expect(ModerationAction::where('listing_id', $staleListing->id)->count())->toBe(1)
+        ->and(Notification::where('ref_id', $staleListing->id)->count())->toBe(1)
         ->and($lapak->paused_at->equalTo($firstNow))->toBeTrue()
         ->and($firstAction->hidden_at->equalTo($firstNow))->toBeTrue()
         ->and($firstAction->kode_alasan)->toBe('M4');
@@ -363,7 +372,8 @@ test('27-30. hide berulang dicegah tanpa menimpa paused_at dan kegagalan pencata
     expect($rollbackListing->status)->toBe('aktif')
         ->and($rollbackLapak->status)->toBe('aktif')
         ->and($rollbackLapak->paused_at)->toBeNull()
-        ->and(ModerationAction::where('listing_id', $rollbackListing->id)->count())->toBe(0);
+        ->and(ModerationAction::where('listing_id', $rollbackListing->id)->count())->toBe(0)
+        ->and(Notification::where('ref_id', $rollbackListing->id)->count())->toBe(0);
 });
 
 // ---------------------------------------------------------------------------
@@ -555,7 +565,7 @@ test('44-48. klik:proses-waktu mengabaikan lapak jeda dan response_deadline sela
     $otherRemindedLapak->refresh();
 
     // 5-8 & 44-48: Lapak jeda tetap jeda, listing tetap tersembunyi, expires_at tidak berubah,
-    // tidak menerima pengingat H-5, dan response_deadline yang lewat tidak menutup lapak
+    // tidak menerima pengingat H-5 atau penutupan otomatis dari scheduler, hanya menyimpan 1 notifikasi hide awal
     expect($pausedLapak->status)->toBe('jeda')
         ->and($pausedLapak->paused_at->equalTo($hideMoment))->toBeTrue()
         ->and($pausedLapak->expires_at->equalTo($originalExpiry))->toBeTrue()
@@ -563,7 +573,9 @@ test('44-48. klik:proses-waktu mengabaikan lapak jeda dan response_deadline sela
         ->and($hiddenListing->status)->toBe('tersembunyi')
         ->and($action->status)->toBe('menunggu')
         ->and($action->resolved_at)->toBeNull()
-        ->and(Notification::where('user_id', $this->seller->id)->count())->toBe(0);
+        ->and(Notification::where('user_id', $this->seller->id)->where('tipe', NotificationService::TYPE_LISTING_HIDDEN)->count())->toBe(1)
+        ->and(Notification::where('user_id', $this->seller->id)->where('tipe', NotificationService::TYPE_LAPAK_EXPIRING)->count())->toBe(0)
+        ->and(Notification::where('user_id', $this->seller->id)->where('tipe', NotificationService::TYPE_LAPAK_CLOSED)->count())->toBe(0);
 
     // 47: Lapak aktif lain tetap diproses normal oleh scheduler
     expect($otherExpiredLapak->status)->toBe('habis')
@@ -674,8 +686,11 @@ test('49-60. admin berbeda berhasil melakukan restore, menggeser expires_at pres
         ->and($restoredAction->alasan)->not->toContain($adminPemulih->name)
         ->and(ModerationAction::where('listing_id', $listing->id)->count())->toBe(1);
 
-    // Belum mengirim notifikasi moderasi pada Phase 2.3 (cakupan Prompt 4.1)
-    expect(Notification::count())->toBe(0);
+    // Phase 4.1: Tepat 1 notifikasi hide dan 1 notifikasi restore diterima pemilik lapak (bukan admin)
+    expect(Notification::count())->toBe(2)
+        ->and(Notification::where('user_id', $this->seller->id)->where('tipe', NotificationService::TYPE_LISTING_HIDDEN)->count())->toBe(1)
+        ->and(Notification::where('user_id', $this->seller->id)->where('tipe', NotificationService::TYPE_LISTING_RESTORED)->count())->toBe(1)
+        ->and(Notification::whereIn('user_id', [$this->admin->id, $adminPemulih->id])->count())->toBe(0);
 
     // 7. Scheduler tidak mengirim duplikat notifikasi H-5 karena reminder_sent_at dipertahankan
     $this->artisan('klik:proses-waktu')->assertSuccessful();
@@ -1000,5 +1015,183 @@ test('80-82. kegagalan di tengah transaksi restore melakukan rollback penuh pada
         ->and($listing->status)->toBe('tersembunyi')
         ->and($action->status)->toBe('menunggu')
         ->and($action->resolved_at)->toBeNull()
-        ->and($action->resolved_by)->toBeNull();
+        ->and($action->resolved_by)->toBeNull()
+        ->and(Notification::where('tipe', NotificationService::TYPE_LISTING_RESTORED)->count())->toBe(0)
+        ->and(Notification::where('tipe', NotificationService::TYPE_LISTING_HIDDEN)->count())->toBe(1);
+});
+
+// ---------------------------------------------------------------------------
+// Phase 4.1: Moderation Notification Integration (FR-51 & FR-70)
+// ---------------------------------------------------------------------------
+
+test('83-88. notifikasi hide dan restore memuat isi lengkap sesuai aturan Bahasa Indonesia, tanggal akhir sewa akurat dari backend, tanpa countdown/banding atau bocoran data internal', function () {
+    $hideMoment = Carbon::parse('2026-12-01 08:00:00');
+    $this->travelTo($hideMoment);
+
+    $adminRestorer = User::factory()->admin()->verified()->create([
+        'name' => 'Rahasia Admin Pemulih',
+        'nim' => '2101091980',
+        'is_suspended' => false,
+    ]);
+
+    // Masa sewa awal berakhir tepat 10 Desember 2026 pukul 08:00
+    $originalExpiresAt = Carbon::parse('2026-12-10 08:00:00');
+    $lapak = Lapak::factory()->aktif()->create([
+        'user_id' => $this->seller->id,
+        'plan_id' => $this->plan->id,
+        'started_at' => Carbon::parse('2026-11-10 08:00:00'),
+        'expires_at' => $originalExpiresAt,
+        'paused_at' => null,
+    ]);
+
+    $listing = Listing::factory()->aktif()->create([
+        'lapak_id' => $lapak->id,
+        'category_id' => $this->category->id,
+        'brand_id' => $this->brand->id,
+        'judul' => 'ASUS Vivobook Pro 14 OLED',
+    ]);
+
+    // 1. Hide tanpa catatan tambahan
+    $firstAction = $this->service->hide($this->admin, $listing, ModerationReason::UnauthenticPhoto, '   ');
+
+    $hideNotifWithoutNote = Notification::where('tipe', NotificationService::TYPE_LISTING_HIDDEN)->sole();
+    expect($hideNotifWithoutNote->user_id)->toBe($this->seller->id)
+        ->and($hideNotifWithoutNote->ref_id)->toBe($listing->id)
+        ->and($hideNotifWithoutNote->dibaca)->toBeFalse()
+        ->and($hideNotifWithoutNote->pesan)->toContain('ASUS Vivobook Pro 14 OLED')
+        ->and($hideNotifWithoutNote->pesan)->toContain('disembunyikan')
+        ->and($hideNotifWithoutNote->pesan)->toContain('M4')
+        ->and($hideNotifWithoutNote->pesan)->toContain('Foto bukan barang sebenarnya')
+        ->and($hideNotifWithoutNote->pesan)->toContain('dijeda')
+        ->and($hideNotifWithoutNote->pesan)->toContain('memperbaiki')
+        ->and($hideNotifWithoutNote->pesan)->toContain('/dashboard')
+        ->and($hideNotifWithoutNote->pesan)->not->toContain('Catatan tambahan:')
+        ->and(mb_strtolower($hideNotifWithoutNote->pesan))->not->toContain('banding')
+        ->and(mb_strtolower($hideNotifWithoutNote->pesan))->not->toContain('72 jam')
+        ->and(mb_strtolower($hideNotifWithoutNote->pesan))->not->toContain('3 hari')
+        ->and(mb_strtolower($hideNotifWithoutNote->pesan))->not->toContain('tenggat')
+        ->and($hideNotifWithoutNote->pesan)->not->toContain($this->admin->name)
+        ->and($hideNotifWithoutNote->pesan)->not->toContain($this->admin->nim);
+
+    // 2. Majukan waktu tepat 3 hari + 4 jam + 30 menit -> 2026-12-04 12:30:00
+    // Tanggal berakhir sewa tergeser menjadi 13 Desember 2026, 12:30 WIB
+    $this->travelTo(Carbon::parse('2026-12-04 12:30:00'));
+    $this->service->restore($adminRestorer, $listing, $firstAction->id);
+
+    $lapak->refresh();
+    expect($lapak->expires_at->format('Y-m-d H:i:s'))->toBe('2026-12-13 12:30:00');
+
+    $restoreNotif = Notification::where('tipe', NotificationService::TYPE_LISTING_RESTORED)->sole();
+    expect($restoreNotif->user_id)->toBe($this->seller->id)
+        ->and($restoreNotif->ref_id)->toBe($listing->id)
+        ->and($restoreNotif->dibaca)->toBeFalse()
+        ->and($restoreNotif->pesan)->toContain('ASUS Vivobook Pro 14 OLED')
+        ->and($restoreNotif->pesan)->toContain('dipulihkan')
+        ->and($restoreNotif->pesan)->toContain('dilanjutkan')
+        ->and($restoreNotif->pesan)->toContain('13 Desember 2026, 12:30 WIB')
+        ->and($restoreNotif->pesan)->not->toContain('10 Desember 2026, 08:00 WIB')
+        ->and($restoreNotif->pesan)->toContain('/dashboard')
+        ->and($restoreNotif->pesan)->not->toContain($adminRestorer->name)
+        ->and($restoreNotif->pesan)->not->toContain($adminRestorer->nim);
+
+    // 3. Siklus berikutnya dengan catatan tambahan berisi tag HTML disanitasi menjadi teks biasa
+    $this->travelTo(Carbon::parse('2026-12-05 09:00:00'));
+    $secondAction = $this->service->hide(
+        $this->admin,
+        $listing->fresh(),
+        ModerationReason::MisleadingSpecOrCondition,
+        '  <b>Perbaiki</b> kapasitas SSD <script>alert("xss")</script> sesuai foto asli  '
+    );
+
+    $secondHideNotif = Notification::where('tipe', NotificationService::TYPE_LISTING_HIDDEN)
+        ->orderByDesc('id')
+        ->firstOrFail();
+
+    expect($secondHideNotif->id)->not->toBe($hideNotifWithoutNote->id)
+        ->and($secondHideNotif->pesan)->toContain('M2')
+        ->and($secondHideNotif->pesan)->toContain('Spesifikasi atau kondisi menyesatkan')
+        ->and($secondHideNotif->pesan)->toContain('Catatan tambahan: Perbaiki kapasitas SSD alert("xss") sesuai foto asli.')
+        ->and($secondHideNotif->pesan)->not->toContain('<script>')
+        ->and($secondHideNotif->pesan)->not->toContain('<b>');
+
+    // 4. Restore siklus kedua menghasilkan notifikasi baru dengan tanggal akhir baru (13 Des 12:30 + 2 jam jeda = 13 Des 14:30)
+    $this->travelTo(Carbon::parse('2026-12-05 11:00:00'));
+    $this->service->restore($adminRestorer, $listing->fresh(), $secondAction->id);
+
+    expect(Notification::where('user_id', $this->seller->id)->count())->toBe(4)
+        ->and(Notification::where('user_id', $this->buyer->id)->count())->toBe(0)
+        ->and(Notification::whereIn('user_id', [$this->admin->id, $adminRestorer->id])->count())->toBe(0);
+
+    $secondRestoreNotif = Notification::where('tipe', NotificationService::TYPE_LISTING_RESTORED)
+        ->orderByDesc('id')
+        ->firstOrFail();
+    expect($secondRestoreNotif->id)->not->toBe($restoreNotif->id)
+        ->and($secondRestoreNotif->pesan)->toContain('13 Desember 2026, 14:30 WIB');
+});
+
+test('89-90. kegagalan penyimpanan notifikasi me-rollback seluruh mutasi moderasi pada hide maupun restore', function () {
+    $hideMoment = Carbon::parse('2026-12-02 10:00:00');
+    $this->travelTo($hideMoment);
+
+    $originalExpiresAt = Carbon::parse('2026-12-22 10:00:00');
+    $lapak = Lapak::factory()->aktif()->create([
+        'user_id' => $this->seller->id,
+        'plan_id' => $this->plan->id,
+        'expires_at' => $originalExpiresAt,
+        'paused_at' => null,
+    ]);
+    $listing = Listing::factory()->aktif()->create([
+        'lapak_id' => $lapak->id,
+        'category_id' => $this->category->id,
+        'brand_id' => $this->brand->id,
+    ]);
+
+    // 1. Kegagalan penyimpanan notifikasi saat hide -> rollback Listing, Lapak, dan ModerationAction
+    $failingNotificationService = Mockery::mock(NotificationService::class);
+    $failingNotificationService->shouldReceive('create')
+        ->once()
+        ->andThrow(new RuntimeException('Simulasi kegagalan simpan notifikasi hide'));
+    $serviceWithFailingNotif = new ModerationService($failingNotificationService);
+
+    expect(fn () => $serviceWithFailingNotif->hide($this->admin, $listing, 'M1', 'Catatan uji rollback'))
+        ->toThrow(RuntimeException::class, 'Simulasi kegagalan simpan notifikasi hide');
+
+    $lapak->refresh();
+    $listing->refresh();
+
+    expect($listing->status)->toBe('aktif')
+        ->and($lapak->status)->toBe('aktif')
+        ->and($lapak->paused_at)->toBeNull()
+        ->and($lapak->expires_at->equalTo($originalExpiresAt))->toBeTrue()
+        ->and(ModerationAction::count())->toBe(0)
+        ->and(Notification::count())->toBe(0);
+
+    // 2. Lakukan hide normal, lalu simulasikan kegagalan penyimpanan notifikasi saat restore -> rollback penuh
+    $openAction = $this->service->hide($this->admin, $listing, 'M3');
+    expect(Notification::count())->toBe(1);
+
+    $this->travelTo($hideMoment->copy()->addHours(6));
+
+    $failingRestoreNotifService = Mockery::mock(NotificationService::class);
+    $failingRestoreNotifService->shouldReceive('create')
+        ->once()
+        ->andThrow(new RuntimeException('Simulasi kegagalan simpan notifikasi restore'));
+    $restoreServiceWithFailingNotif = new ModerationService($failingRestoreNotifService);
+
+    expect(fn () => $restoreServiceWithFailingNotif->restore($this->admin, $listing->fresh(), $openAction->id))
+        ->toThrow(RuntimeException::class, 'Simulasi kegagalan simpan notifikasi restore');
+
+    $lapak->refresh();
+    $listing->refresh();
+    $openAction->refresh();
+
+    expect($listing->status)->toBe('tersembunyi')
+        ->and($lapak->status)->toBe('jeda')
+        ->and($lapak->paused_at->equalTo($hideMoment))->toBeTrue()
+        ->and($lapak->expires_at->equalTo($originalExpiresAt))->toBeTrue()
+        ->and($openAction->status)->toBe('menunggu')
+        ->and($openAction->resolved_at)->toBeNull()
+        ->and($openAction->resolved_by)->toBeNull()
+        ->and(Notification::count())->toBe(1)
+        ->and(Notification::where('tipe', NotificationService::TYPE_LISTING_RESTORED)->count())->toBe(0);
 });

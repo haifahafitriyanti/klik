@@ -4,10 +4,25 @@ import { Head, Link, usePage, useForm, router } from '@inertiajs/vue3';
 import CategoryCompatibilityNotice from '@/components/marketplace/CategoryCompatibilityNotice.vue';
 import FlashAlert from '@/components/marketplace/FlashAlert.vue';
 import { logout } from '@/routes';
+import {
+    markAsSold as markAsSoldRoute,
+    replaceLaptop as replaceLaptopRoute,
+    updateListing as updateListingRoute,
+} from '@/actions/App/Http/Controllers/SellerDashboardController';
 
 interface PhotoData {
     id: number;
     url: string;
+}
+
+interface ModerationSummary {
+    has_valid_open_action: boolean;
+    kode_alasan: string | null;
+    label_alasan: string | null;
+    alasan: string | null;
+    hidden_at: string | null;
+    hidden_at_formatted: string | null;
+    status: string | null;
 }
 
 interface ListingData {
@@ -24,7 +39,7 @@ interface ListingData {
     penyimpanan: string;
     gpu_dedicated: boolean;
     tipe_2in1: boolean;
-    berat_kg: number | null;
+    berat_kg: number | string | null;
     harga: number;
     harga_formatted: string;
     kondisi: string;
@@ -32,6 +47,9 @@ interface ListingData {
     no_wa: string;
     status: string;
     inquiries_count: number;
+    can_edit?: boolean;
+    can_mark_sold?: boolean;
+    moderation?: ModerationSummary;
     sold_at: string | null;
     created_at: string | null;
     photos: PhotoData[];
@@ -41,17 +59,23 @@ interface LapakData {
     id: number;
     status: 'aktif' | 'jeda' | 'habis' | 'ditutup';
     is_expired: boolean;
+    is_paused?: boolean;
+    has_valid_pause?: boolean;
     sisa_hari: number;
+    sisa_detik?: number;
     durasi_hari: number;
     harga_saat_beli: number;
     harga_formatted: string;
     started_at: string;
     expires_at: string;
+    paused_at?: string | null;
+    can_replace?: boolean;
     plan: {
         id: number;
         nama: string;
     };
     active_listing: ListingData | null;
+    hidden_listing: ListingData | null;
     history_listings: ListingData[];
 }
 
@@ -173,6 +197,7 @@ const editForm = useForm({
 
 const openEditModal = (listing: ListingData) => {
     editingListing.value = listing;
+    editForm.clearErrors();
     editForm.judul = listing.judul;
     editForm.category_id = listing.category_id;
     editForm.brand_id = listing.brand_id;
@@ -182,7 +207,7 @@ const openEditModal = (listing: ListingData) => {
     editForm.penyimpanan = listing.penyimpanan;
     editForm.gpu_dedicated = listing.gpu_dedicated;
     editForm.tipe_2in1 = listing.tipe_2in1;
-    editForm.berat_kg = listing.berat_kg;
+    editForm.berat_kg = listing.berat_kg !== null && listing.berat_kg !== '' ? Number(listing.berat_kg) : null;
     editForm.kondisi = listing.kondisi;
     editForm.harga = listing.harga;
     editForm.deskripsi = listing.deskripsi;
@@ -191,14 +216,40 @@ const openEditModal = (listing: ListingData) => {
     isEditModalOpen.value = true;
 };
 
+const onEditPhotosChange = (e: Event) => {
+    const target = e.target as HTMLInputElement;
+    editForm.photos = target.files ? Array.from(target.files) : [];
+};
+
 const handleEditSubmit = () => {
     if (!editingListing.value) return;
-    editForm.put(`/listings/${editingListing.value.id}`, {
-        onSuccess: () => {
-            isEditModalOpen.value = false;
-            editingListing.value = null;
-        },
-    });
+    const targetUrl = updateListingRoute.url(editingListing.value.id);
+
+    if (editForm.photos.length > 0) {
+        editForm
+            .transform((data) => ({ ...data, _method: 'put' }))
+            .post(targetUrl, {
+                forceFormData: true,
+                onSuccess: () => {
+                    isEditModalOpen.value = false;
+                    editingListing.value = null;
+                },
+            });
+        return;
+    }
+
+    editForm
+        .transform((data) => {
+            const payload = { ...data } as Record<string, unknown>;
+            delete payload.photos;
+            return payload;
+        })
+        .put(targetUrl, {
+            onSuccess: () => {
+                isEditModalOpen.value = false;
+                editingListing.value = null;
+            },
+        });
 };
 
 // State Modal Ganti Laptop (FR-38)
@@ -234,7 +285,7 @@ const openReplaceModal = (listing: ListingData) => {
 
 const handleReplaceSubmit = () => {
     if (!replacingListing.value) return;
-    replaceForm.post(`/listings/${replacingListing.value.id}/ganti-laptop`, {
+    replaceForm.post(replaceLaptopRoute.url(replacingListing.value.id), {
         onSuccess: () => {
             isReplaceModalOpen.value = false;
             replacingListing.value = null;
@@ -254,7 +305,7 @@ const markAsSold = (listing: ListingData) => {
     if (!confirm(`Tandai laptop "${listing.judul}" sebagai TERJUAL? Laptop ini akan otomatis hilang dari katalog publik.`)) {
         return;
     }
-    router.post(`/listings/${listing.id}/terjual`);
+    router.post(markAsSoldRoute.url(listing.id));
 };
 </script>
 
@@ -475,7 +526,10 @@ const markAsSold = (listing: ListingData) => {
                                         {{ lapak.status }}
                                     </span>
                                 </div>
-                                <p class="text-xs text-[#A4AEBB] mt-1">
+                                <p v-if="lapak.status === 'jeda'" class="text-xs text-amber-300/90 mt-1">
+                                    Mulai sewa: {{ new Date(lapak.started_at).toLocaleDateString('id-ID') }} &bull; Masa sewa dijeda sementara (tanggal berakhir disesuaikan otomatis setelah listing dipulihkan)
+                                </p>
+                                <p v-else class="text-xs text-[#A4AEBB] mt-1">
                                     Masa aktif: {{ new Date(lapak.started_at).toLocaleDateString('id-ID') }} s/d {{ new Date(lapak.expires_at).toLocaleDateString('id-ID') }}
                                 </p>
                             </div>
@@ -486,9 +540,24 @@ const markAsSold = (listing: ListingData) => {
                                     <span class="block text-[11px] text-[#A4AEBB]">Sisa Masa Sewa:</span>
                                     <span
                                         class="text-sm sm:text-base font-extrabold font-mono"
-                                        :class="lapak.status === 'aktif' && !lapak.is_expired ? 'text-[#00EFA5]' : 'text-red-400'"
+                                        :class="{
+                                            'text-[#00EFA5]': lapak.status === 'aktif' && !lapak.is_expired,
+                                            'text-amber-300': lapak.status === 'jeda',
+                                            'text-red-400': (lapak.status === 'aktif' && lapak.is_expired) || lapak.status === 'habis' || lapak.status === 'ditutup',
+                                        }"
                                     >
-                                        {{ lapak.status === 'aktif' && !lapak.is_expired ? `${lapak.sisa_hari} Hari Lagi` : 'Masa Sewa Habis' }}
+                                        <template v-if="lapak.status === 'aktif' && !lapak.is_expired">
+                                            {{ lapak.sisa_hari }} Hari Lagi
+                                        </template>
+                                        <template v-else-if="lapak.status === 'jeda'">
+                                            {{ lapak.has_valid_pause ? `${lapak.sisa_hari} Hari Tersisa (Dijeda)` : 'Masa Sewa Dijeda' }}
+                                        </template>
+                                        <template v-else-if="lapak.status === 'ditutup'">
+                                            Lapak Ditutup
+                                        </template>
+                                        <template v-else>
+                                            Masa Sewa Habis
+                                        </template>
                                     </span>
                                 </div>
 
@@ -502,10 +571,10 @@ const markAsSold = (listing: ListingData) => {
                             </div>
                         </div>
 
-                        <!-- Lapak Body: Active Listing -->
+                        <!-- Lapak Body: Active or Moderated (Hidden) Listing -->
                         <div class="mt-6">
                             <h3 class="text-xs font-bold uppercase tracking-wider text-[#A4AEBB] mb-4">
-                                Listing Laptop Aktif di Katalog
+                                {{ lapak.hidden_listing ? 'Listing Dalam Moderasi Admin' : 'Listing Laptop Aktif di Katalog' }}
                             </h3>
 
                             <div v-if="lapak.active_listing" class="rounded-2xl border border-white/5 bg-black/40 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
@@ -550,6 +619,7 @@ const markAsSold = (listing: ListingData) => {
                                 <!-- Actions untuk Listing Aktif (Edit & Tandai Terjual) -->
                                 <div class="flex flex-wrap items-center gap-3 w-full sm:w-auto">
                                     <button
+                                        v-if="lapak.active_listing.can_edit !== false"
                                         type="button"
                                         @click="openEditModal(lapak.active_listing)"
                                         class="grow sm:grow-0 rounded-xl border border-white/20 bg-white/5 px-4 py-2.5 text-xs font-bold text-white hover:bg-white/10 transition"
@@ -557,6 +627,7 @@ const markAsSold = (listing: ListingData) => {
                                         Edit Spesifikasi
                                     </button>
                                     <button
+                                        v-if="lapak.active_listing.can_mark_sold !== false"
                                         type="button"
                                         @click="markAsSold(lapak.active_listing)"
                                         class="grow sm:grow-0 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs font-bold text-amber-300 hover:bg-amber-500/20 transition"
@@ -566,7 +637,109 @@ const markAsSold = (listing: ListingData) => {
                                 </div>
                             </div>
 
-                            <!-- Jika tidak ada listing aktif pada lapak ini -->
+                            <!-- State Listing Tersembunyi oleh Moderasi Admin pada Lapak Jeda (FR-51, FR-52) -->
+                            <div v-else-if="lapak.hidden_listing" class="space-y-4">
+                                <!-- Banner Informasi Moderasi & Pembekuan Masa Sewa -->
+                                <div class="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 sm:p-5">
+                                    <div class="flex items-start gap-3.5">
+                                        <div class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/15 text-amber-300">
+                                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                            </svg>
+                                        </div>
+
+                                        <div class="min-w-0 grow space-y-2">
+                                            <div class="flex flex-wrap items-center gap-2">
+                                                <h4 class="text-sm font-bold text-amber-200">
+                                                    Listing Disembunyikan Sementara oleh Admin
+                                                </h4>
+                                                <span
+                                                    v-if="lapak.hidden_listing.moderation?.has_valid_open_action && lapak.hidden_listing.moderation.kode_alasan"
+                                                    class="inline-flex items-center rounded-md border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 text-[11px] font-bold text-rose-300"
+                                                >
+                                                    Kode {{ lapak.hidden_listing.moderation.kode_alasan }}
+                                                </span>
+                                                <span
+                                                    v-if="lapak.hidden_listing.moderation?.has_valid_open_action && lapak.hidden_listing.moderation.hidden_at_formatted"
+                                                    class="text-[11px] text-[#A4AEBB]"
+                                                >
+                                                    &bull; Disembunyikan {{ lapak.hidden_listing.moderation.hidden_at_formatted }}
+                                                </span>
+                                            </div>
+
+                                            <p
+                                                v-if="lapak.hidden_listing.moderation?.has_valid_open_action && lapak.hidden_listing.moderation.alasan"
+                                                class="rounded-xl border border-white/10 bg-black/30 px-3.5 py-2.5 text-xs text-white/95 leading-relaxed whitespace-pre-line"
+                                            >
+                                                Alasan Moderasi ({{ lapak.hidden_listing.moderation.kode_alasan }}): {{ lapak.hidden_listing.moderation.alasan }}
+                                            </p>
+                                            <p
+                                                v-else
+                                                class="rounded-xl border border-white/10 bg-black/30 px-3.5 py-2.5 text-xs text-white/85 leading-relaxed"
+                                            >
+                                                Listing ini sedang disembunyikan sementara dalam peninjauan moderasi admin. Rincian alasan moderasi belum tersedia atau sedang disinkronkan.
+                                            </p>
+
+                                            <p class="text-xs text-[#D5DCE6] leading-relaxed">
+                                                Masa sewa lapak Anda saat ini dijeda sehingga sisa durasi sewa tidak berkurang. Selama masa jeda, listing tidak tampil di katalog publik. Anda tetap dapat memeriksa dan memperbaiki spesifikasi atau foto laptop menggunakan tombol <strong class="text-white">Edit Spesifikasi</strong> agar siap ditinjau kembali oleh admin.
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Kartu Pengelolaan Listing Tersembunyi (Hanya Edit Spesifikasi bila eligible; tanpa Terjual/Ganti/Restore sendiri) -->
+                                <div class="rounded-2xl border border-amber-500/20 bg-black/40 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+                                    <div class="flex items-center gap-4">
+                                        <img
+                                            v-if="lapak.hidden_listing.photos[0]"
+                                            :src="lapak.hidden_listing.photos[0].url"
+                                            :alt="lapak.hidden_listing.judul"
+                                            class="h-20 w-24 rounded-xl object-cover border border-white/10 opacity-85"
+                                        />
+                                        <div v-else class="h-20 w-24 rounded-xl bg-white/5 flex items-center justify-center text-xs text-[#A4AEBB] border border-white/10">
+                                            Foto Laptop
+                                        </div>
+
+                                        <div>
+                                            <div class="flex flex-wrap items-center gap-2">
+                                                <span class="inline-flex rounded-md bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-300 border border-rose-500/30">
+                                                    Tersembunyi (Moderasi)
+                                                </span>
+                                                <span class="text-xs text-[#A4AEBB]">{{ lapak.hidden_listing.brand_nama }} &bull; {{ lapak.hidden_listing.category_nama }}</span>
+                                            </div>
+                                            <h4 class="text-base font-bold text-white mt-1">
+                                                {{ lapak.hidden_listing.judul }}
+                                            </h4>
+                                            <p class="text-sm font-extrabold text-amber-300 font-mono mt-0.5">
+                                                {{ lapak.hidden_listing.harga_formatted }}
+                                            </p>
+                                            <div class="mt-2 space-y-0.5">
+                                                <div class="inline-flex items-center gap-1.5 text-xs font-semibold text-white/90">
+                                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 text-[#00EFA5] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                                        <path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+                                                    </svg>
+                                                    <span>Jumlah Klik WhatsApp: <strong class="font-mono text-[#00EFA5]">{{ lapak.hidden_listing.inquiries_count ?? 0 }}</strong></span>
+                                                </div>
+                                                <p class="text-[11px] text-[#A4AEBB]">
+                                                    Riwayat klik WhatsApp tetap tersimpan aman selama masa jeda moderasi.
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div v-if="lapak.hidden_listing.can_edit" class="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                                        <button
+                                            type="button"
+                                            @click="openEditModal(lapak.hidden_listing)"
+                                            class="grow sm:grow-0 rounded-xl border border-amber-400/40 bg-amber-500/15 px-4 py-2.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25 transition"
+                                        >
+                                            Edit Spesifikasi
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Jika tidak ada listing aktif maupun listing tersembunyi pada lapak ini -->
                             <div v-else class="rounded-2xl border border-dashed border-white/10 bg-black/20 p-6 text-center">
                                 <p class="text-xs text-[#A4AEBB]">
                                     Tidak ada laptop yang sedang aktif tayang pada lapak ini.
@@ -582,7 +755,7 @@ const markAsSold = (listing: ListingData) => {
 
                             <div class="space-y-3">
                                 <div
-                                    v-for="hist in lapak.history_listings"
+                                    v-for="(hist, histIndex) in lapak.history_listings"
                                     :key="hist.id"
                                     class="rounded-xl border border-white/5 bg-black/20 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
                                 >
@@ -590,7 +763,11 @@ const markAsSold = (listing: ListingData) => {
                                         <div class="flex items-center gap-2">
                                             <span
                                                 class="rounded px-2 py-0.5 text-[10px] font-bold uppercase"
-                                                :class="hist.status === 'terjual' ? 'bg-amber-500/15 text-amber-300' : 'bg-white/10 text-white/60'"
+                                                :class="{
+                                                    'bg-amber-500/15 text-amber-300': hist.status === 'terjual',
+                                                    'bg-rose-500/15 text-rose-300': hist.status === 'tersembunyi',
+                                                    'bg-white/10 text-white/60': hist.status !== 'terjual' && hist.status !== 'tersembunyi',
+                                                }"
                                             >
                                                 {{ hist.status }}
                                             </span>
@@ -601,8 +778,8 @@ const markAsSold = (listing: ListingData) => {
                                         </p>
                                     </div>
 
-                                    <!-- Tombol Ganti Laptop (FR-38): Aktif hanya jika lapak aktif, belum lewat waktu, dan belum ada listing aktif -->
-                                    <div v-if="lapak.status === 'aktif' && !lapak.is_expired && !lapak.active_listing && hist.status === 'terjual'">
+                                    <!-- Tombol Ganti Laptop (FR-38): Aktif hanya pada listing terjual terbaru saat lapak memenuhi syarat can_replace -->
+                                    <div v-if="lapak.can_replace && histIndex === 0 && hist.status === 'terjual'">
                                         <button
                                             type="button"
                                             @click="openReplaceModal(hist)"
@@ -663,6 +840,15 @@ const markAsSold = (listing: ListingData) => {
                 </div>
 
                 <form @submit.prevent="handleEditSubmit" class="space-y-4">
+                    <div
+                        v-if="Object.keys(editForm.errors).length > 0"
+                        class="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 space-y-1"
+                    >
+                        <p v-for="(errMsg, errKey) in editForm.errors" :key="errKey">
+                            {{ errMsg }}
+                        </p>
+                    </div>
+
                     <div>
                         <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Judul Listing</label>
                         <input v-model="editForm.judul" type="text" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
@@ -713,6 +899,32 @@ const markAsSold = (listing: ListingData) => {
                             <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Harga (Rp)</label>
                             <input v-model.number="editForm.harga" type="number" min="100000" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
                         </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Kondisi Fisik</label>
+                            <input v-model="editForm.kondisi" type="text" maxlength="50" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" required />
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Berat (kg, opsional)</label>
+                            <input v-model.number="editForm.berat_kg" type="number" step="0.01" min="0.1" max="9.99" class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-xs text-white" />
+                        </div>
+                        <div class="flex flex-col justify-end gap-2 pb-1">
+                            <label class="inline-flex items-center gap-2 text-xs text-white/90">
+                                <input v-model="editForm.gpu_dedicated" type="checkbox" class="rounded border-white/20 bg-black/40" />
+                                <span>GPU Dedicated</span>
+                            </label>
+                            <label class="inline-flex items-center gap-2 text-xs text-white/90">
+                                <input v-model="editForm.tipe_2in1" type="checkbox" class="rounded border-white/20 bg-black/40" />
+                                <span>Tipe 2-in-1 / Layar Sentuh</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-[#A4AEBB] mb-1">Ganti Foto Laptop (Opsional, 1 - 5 berkas gambar)</label>
+                        <input type="file" @change="onEditPhotosChange" multiple accept="image/jpeg,image/png,image/webp" class="w-full text-xs text-[#A4AEBB]" />
                     </div>
 
                     <div>

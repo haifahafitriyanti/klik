@@ -3,6 +3,9 @@ import { ref, computed } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import MarketplaceNavbar from '@/components/marketplace/MarketplaceNavbar.vue';
 import MarketplaceFooter from '@/components/marketplace/MarketplaceFooter.vue';
+import { dashboard, home } from '@/routes';
+import { index as catalogIndex } from '@/routes/catalog';
+import { markAsRead as markAsReadRoute, markAllAsRead as markAllAsReadRoute } from '@/routes/notifications';
 
 interface NotificationItem {
     id: number;
@@ -10,6 +13,8 @@ interface NotificationItem {
     ref_id: number | null;
     pesan: string;
     dibaca: boolean;
+    action_url?: string | null;
+    action_label?: string | null;
     created_at: string;
     created_at_formatted: string;
 }
@@ -47,7 +52,7 @@ const filteredNotifications = computed(() => {
 const markOneAsRead = (id: number) => {
     markingId.value = id;
     router.post(
-        `/notifikasi/${id}/baca`,
+        markAsReadRoute.url(id),
         {},
         {
             preserveScroll: true,
@@ -61,7 +66,7 @@ const markOneAsRead = (id: number) => {
 const markAllAsRead = () => {
     isMarkingAll.value = true;
     router.post(
-        '/notifikasi/baca-semua',
+        markAllAsReadRoute.url(),
         {},
         {
             preserveScroll: true,
@@ -70,6 +75,16 @@ const markAllAsRead = () => {
             },
         }
     );
+};
+
+const formatPaginationLabel = (label: string) => {
+    if (label.includes('Previous') || label.includes('&laquo;')) {
+        return '‹ Sebelumnya';
+    }
+    if (label.includes('Next') || label.includes('&raquo;')) {
+        return 'Berikutnya ›';
+    }
+    return label;
 };
 
 const getTypeConfig = (tipe: string) => {
@@ -135,9 +150,9 @@ const getTypeConfig = (tipe: string) => {
             <div class="mx-auto w-full max-w-5xl">
                 <!-- Breadcrumbs -->
                 <nav aria-label="Breadcrumb" class="mb-6 flex items-center gap-2 text-xs text-[#A4AEBB]">
-                    <Link href="/" class="hover:text-white transition">Beranda</Link>
+                    <Link :href="home()" class="hover:text-white transition">Beranda</Link>
                     <span>/</span>
-                    <Link href="/dashboard" class="hover:text-white transition">Dashboard</Link>
+                    <Link :href="dashboard()" class="hover:text-white transition">Dashboard</Link>
                     <span>/</span>
                     <span class="text-[#00EFA5] font-semibold">Notifikasi</span>
                 </nav>
@@ -258,6 +273,18 @@ const getTypeConfig = (tipe: string) => {
                                     <p class="text-xs sm:text-sm text-white/90 leading-relaxed font-normal whitespace-pre-line">
                                         {{ item.pesan }}
                                     </p>
+
+                                    <div v-if="item.action_url" class="mt-3">
+                                        <Link
+                                            :href="item.action_url"
+                                            class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#00EFA5] hover:text-[#00d694] transition"
+                                        >
+                                            <span>{{ item.action_label ?? 'Buka Dashboard Penjual' }}</span>
+                                            <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                                <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                                            </svg>
+                                        </Link>
+                                    </div>
                                 </div>
                             </div>
 
@@ -305,13 +332,13 @@ const getTypeConfig = (tipe: string) => {
                     </p>
                     <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
                         <Link
-                            href="/dashboard"
+                            :href="dashboard()"
                             class="rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10 transition"
                         >
                             Buka Dashboard
                         </Link>
                         <Link
-                            href="/katalog"
+                            :href="catalogIndex()"
                             class="rounded-xl bg-[#00EFA5] px-4 py-2 text-xs font-bold text-[#0B101A] hover:bg-[#00d694] transition shadow-[0_0_15px_rgba(0,239,165,0.3)]"
                         >
                             Jelajahi Katalog
@@ -327,13 +354,15 @@ const getTypeConfig = (tipe: string) => {
                             :href="link.url"
                             class="rounded-lg px-3 py-1.5 text-xs font-semibold transition"
                             :class="link.active ? 'bg-[#00EFA5] text-[#0B101A]' : 'border border-white/10 bg-white/5 text-[#A4AEBB] hover:bg-white/10 hover:text-white'"
-                            v-html="link.label"
-                        />
+                        >
+                            {{ formatPaginationLabel(link.label) }}
+                        </Link>
                         <span
                             v-else
                             class="rounded-lg px-3 py-1.5 text-xs text-[#A4AEBB]/40 cursor-not-allowed"
-                            v-html="link.label"
-                        />
+                        >
+                            {{ formatPaginationLabel(link.label) }}
+                        </span>
                     </template>
                 </div>
             </div>

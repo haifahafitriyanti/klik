@@ -27,12 +27,22 @@ class NotificationController extends Controller
             ->orderByDesc('id')
             ->paginate(20)
             ->through(function (Notification $notification) {
+                $hasSellerDashboardLink = in_array($notification->tipe, [
+                    NotificationService::TYPE_LISTING_HIDDEN,
+                    NotificationService::TYPE_LISTING_RESTORED,
+                    NotificationService::TYPE_APPEAL_RESULT,
+                    NotificationService::TYPE_LAPAK_CLOSED,
+                    NotificationService::TYPE_LAPAK_EXPIRING,
+                ], true);
+
                 return [
                     'id' => $notification->id,
                     'tipe' => $notification->tipe,
                     'ref_id' => $notification->ref_id,
                     'pesan' => $notification->pesan,
                     'dibaca' => (bool) $notification->dibaca,
+                    'action_url' => $hasSellerDashboardLink ? route('dashboard', [], false) : null,
+                    'action_label' => $hasSellerDashboardLink ? 'Buka Dashboard Penjual' : null,
                     'created_at' => $notification->created_at?->diffForHumans(),
                     'created_at_formatted' => $notification->created_at?->format('d M Y, H:i').' WIB',
                 ];

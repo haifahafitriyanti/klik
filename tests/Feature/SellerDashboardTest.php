@@ -2,17 +2,23 @@
 
 namespace Tests\Feature;
 
+use App\Enums\ModerationReason;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Inquiry;
 use App\Models\Lapak;
 use App\Models\Listing;
 use App\Models\ListingPhoto;
+use App\Models\ModerationAction;
+use App\Models\Notification;
 use App\Models\Plan;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\ModerationService;
+use App\Services\NotificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
@@ -1612,5 +1618,371 @@ class SellerDashboardTest extends TestCase
 
         // Jumlah query harus identik (konstan, tidak bertambah seiring bertambahnya listing/inquiry)
         $this->assertSame($queriesWithOneListing, $queriesWithSixListings);
+    }
+
+    /**
+     * Phase 4.2: Siklus lengkap Dashboard Penjual saat listing disembunyikan admin hingga dipulihkan:
+     * - Listing tersembunyi tampil di hidden_listing (bukan duplikat di history_listings), histori terjual lama utuh
+     * - Sisa sewa dibekukan presisi detik (expires_at - paused_at) sebelum maupun sesudah lewat expires_at asli
+     * - Alasan moderasi tampil sebagai teks bersih tanpa membocorkan identitas admin/response_deadline atau ke penjual lain
+     * - Edit spesifikasi berhasil tanpa self-restore; terjual/ganti ditolak; katalog publik 404; scheduler skip jeda
+     * - Setelah restore, listing kembali aktif dengan spesifikasi baru, expiry final bergeser, dan sisa sewa berjalan kembali
+     */
+    public function test_seller_dashboard_displays_moderation_state_freezes_rental_across_expiry_and_resumes_after_restore(): void
+    {
+        $hideMoment = Carbon::parse('2026-12-01 09:00:00');
+        $this->travelTo($hideMoment);
+
+        $admin = User::factory()->admin()->verified()->create([
+            'name' => 'Admin Moderasi Rahasia',
+            'nim' => '2101098801',
+            'is_suspended' => false,
+        ]);
+
+        // Sisa sewa tepat 4 hari + 6 jam = 367.200 detik (pembulatan intdiv 86.400 = 4 hari penuh)
+        $originalExpiresAt = Carbon::parse('2026-12-05 15:00:00');
+        $lapakA = Lapak::create([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'aktif',
+            'harga_saat_beli' => 40000,
+            'durasi_hari' => 30,
+            'tc_accepted_at' => Carbon::parse('2026-11-05 15:00:00'),
+            'started_at' => Carbon::parse('2026-11-05 15:00:00'),
+            'expires_at' => $originalExpiresAt,
+            'paused_at' => null,
+        ]);
+
+        $previousSoldListing = Listing::create([
+            'lapak_id' => $lapakA->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'ThinkPad T470 Riwayat Terjual',
+            'model' => 'T470',
+            'prosesor' => 'Core i5-7200U',
+            'ram_gb' => 8,
+            'penyimpanan' => '256GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 3100000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Sudah terjual sebelumnya.',
+            'no_wa' => '081234567890',
+            'status' => 'terjual',
+            'sold_at' => Carbon::parse('2026-11-20 10:00:00'),
+        ]);
+
+        $targetListing = Listing::create([
+            'lapak_id' => $lapakA->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'Lenovo ThinkPad T14 Spek Keliru',
+            'model' => 'T14 Gen 1',
+            'prosesor' => 'Core i5-10210U',
+            'ram_gb' => 16,
+            'penyimpanan' => '512GB SSD',
+            'gpu_dedicated' => false,
+            'tipe_2in1' => false,
+            'harga' => 5500000,
+            'kondisi' => 'bekas_mulus',
+            'deskripsi' => 'Tertulis RAM 16GB padahal foto 8GB.',
+            'no_wa' => '081234567890',
+            'status' => 'aktif',
+        ]);
+
+        $photoPath = (string) UploadedFile::fake()->image('t14.jpg')->store("listing_photos/{$targetListing->id}", 'public');
+        ListingPhoto::create(['listing_id' => $targetListing->id, 'path' => $photoPath]);
+
+        Inquiry::create(['listing_id' => $previousSoldListing->id, 'buyer_id' => $this->sellerB->id, 'clicked_at' => $hideMoment->copy()->subDays(12)]);
+        Inquiry::create(['listing_id' => $targetListing->id, 'buyer_id' => $this->sellerB->id, 'clicked_at' => $hideMoment->copy()->subHour()]);
+        Inquiry::create(['listing_id' => $targetListing->id, 'buyer_id' => $this->sellerB->id, 'clicked_at' => $hideMoment->copy()->subMinutes(20)]);
+
+        // Listing tersembunyi milik Seller B dengan alasan berbeda (tidak boleh bocor ke Seller A)
+        $lapakB = Lapak::factory()->aktif()->create([
+            'user_id' => $this->sellerB->id,
+            'plan_id' => $this->plan->id,
+            'expires_at' => Carbon::parse('2026-12-20 09:00:00'),
+            'paused_at' => null,
+        ]);
+        $listingB = Listing::factory()->aktif()->create([
+            'lapak_id' => $lapakB->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'judul' => 'Laptop Rahasia Milik Seller B',
+        ]);
+
+        $moderationService = app(ModerationService::class);
+        $moderationService->hide($admin, $listingB, ModerationReason::SuspectedIllegalGoods, 'Catatan khusus Seller B.');
+
+        // 1. Admin menyembunyikan listing Seller A dengan kode M2 + catatan ber-tag HTML
+        $openAction = $moderationService->hide(
+            $admin,
+            $targetListing,
+            ModerationReason::MisleadingSpecOrCondition,
+            'RAM pada foto tertulis <b>8GB</b> <script>alert(1)</script> mohon sesuaikan.'
+        );
+
+        $expectedFrozenSeconds = (4 * 86400) + (6 * 3600); // 367.200 detik
+
+        // 2. Periksa props saat masih sebelum expires_at asli (+2 hari -> 2026-12-03 12:00:00)
+        $this->travelTo(Carbon::parse('2026-12-03 12:00:00'));
+
+        $beforeExpiryResp = $this->actingAs($this->sellerA)->get(route('dashboard'));
+        $beforeExpiryResp->assertOk();
+        $beforeExpiryResp->assertDontSee('Laptop Rahasia Milik Seller B');
+        $beforeExpiryResp->assertDontSee('Catatan khusus Seller B');
+        $beforeExpiryResp->assertDontSee('Admin Moderasi Rahasia');
+        $beforeExpiryResp->assertDontSee('2101098801');
+
+        $beforeExpiryResp->assertInertia(fn (Assert $page) => $page
+            ->component('Dashboard')
+            ->has('lapaks', 1)
+            ->where('lapaks.0.id', $lapakA->id)
+            ->where('lapaks.0.status', 'jeda')
+            ->where('lapaks.0.is_paused', true)
+            ->where('lapaks.0.has_valid_pause', true)
+            ->where('lapaks.0.is_expired', false)
+            ->where('lapaks.0.sisa_detik', $expectedFrozenSeconds)
+            ->where('lapaks.0.sisa_hari', 4)
+            ->where('lapaks.0.can_replace', false)
+            ->where('lapaks.0.active_listing', null)
+            ->where('lapaks.0.hidden_listing.id', $targetListing->id)
+            ->where('lapaks.0.hidden_listing.status', 'tersembunyi')
+            ->where('lapaks.0.hidden_listing.inquiries_count', 2)
+            ->where('lapaks.0.hidden_listing.can_edit', true)
+            ->where('lapaks.0.hidden_listing.can_mark_sold', false)
+            ->where('lapaks.0.hidden_listing.moderation.has_valid_open_action', true)
+            ->where('lapaks.0.hidden_listing.moderation.kode_alasan', 'M2')
+            ->where('lapaks.0.hidden_listing.moderation.label_alasan', 'Spesifikasi atau kondisi menyesatkan')
+            ->where('lapaks.0.hidden_listing.moderation.alasan', 'Spesifikasi atau kondisi menyesatkan. Catatan: RAM pada foto tertulis 8GB alert(1) mohon sesuaikan.')
+            ->where('lapaks.0.hidden_listing.moderation.hidden_at_formatted', '01 Desember 2026, 09:00 WIB')
+            ->missing('lapaks.0.hidden_listing.moderation.admin_id')
+            ->missing('lapaks.0.hidden_listing.moderation.response_deadline')
+            ->has('lapaks.0.history_listings', 1)
+            ->where('lapaks.0.history_listings.0.id', $previousSoldListing->id)
+            ->where('lapaks.0.history_listings.0.inquiries_count', 1)
+            ->where('auth.unread_notifications_count', 1)
+        );
+
+        // 3. Majukan ke 2026-12-11 09:00:00 (+10 hari sejak hide, 6 hari melewati expires_at asli!) + jalankan scheduler
+        $restoreMoment = Carbon::parse('2026-12-11 09:00:00');
+        $this->travelTo($restoreMoment);
+        $this->artisan('klik:proses-waktu')->assertSuccessful();
+
+        // Sisa sewa tetap beku persis 367.200 detik (4 hari), bukan habis!
+        $this->actingAs($this->sellerA)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('lapaks.0.status', 'jeda')
+                ->where('lapaks.0.is_expired', false)
+                ->where('lapaks.0.sisa_detik', $expectedFrozenSeconds)
+                ->where('lapaks.0.sisa_hari', 4)
+                ->where('lapaks.0.hidden_listing.can_edit', true)
+            );
+
+        // 4. Penjual memperbaiki spesifikasi listing tersembunyi tanpa mengaktifkan sendiri; terjual & ganti laptop ditolak
+        $this->actingAs($this->sellerA)
+            ->from(route('dashboard'))
+            ->put(route('seller.listings.update', ['listing' => $targetListing->id]), [
+                'judul' => 'Lenovo ThinkPad T14 RAM 8GB Sesuai Foto',
+                'category_id' => $this->category->id,
+                'brand_id' => $this->brand->id,
+                'model' => 'T14 Gen 1',
+                'prosesor' => 'Core i5-10210U',
+                'ram_gb' => 8,
+                'penyimpanan' => '512GB SSD',
+                'gpu_dedicated' => false,
+                'tipe_2in1' => false,
+                'harga' => 5200000,
+                'kondisi' => 'bekas_mulus',
+                'deskripsi' => 'Kapasitas RAM telah diperbaiki menjadi 8GB sesuai foto unit.',
+                'no_wa' => '081234567890',
+                'status' => 'aktif',
+            ])
+            ->assertRedirect(route('dashboard'))
+            ->assertSessionHas('success');
+
+        $this->actingAs($this->sellerA)
+            ->post(route('seller.listings.sold', ['listing' => $targetListing->id]))
+            ->assertForbidden();
+        $this->actingAs($this->sellerA)
+            ->post(route('seller.listings.replace', ['listing' => $previousSoldListing->id]), [])
+            ->assertForbidden();
+
+        // Listing masih tersembunyi di publik & WA 404 sebelum admin melakukan restore
+        $this->get(route('catalog.show', $targetListing))->assertNotFound();
+        $this->actingAs($this->sellerB)->post(route('catalog.contact', $targetListing))->assertNotFound();
+
+        // 5. Admin melakukan restore pada 2026-12-11 09:00:00 -> expires_at bergeser +10 hari menjadi 2026-12-15 15:00:00
+        $moderationService->restore($admin, $targetListing->fresh(), $openAction->id);
+
+        $this->actingAs($this->sellerA)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('lapaks.0.status', 'aktif')
+                ->where('lapaks.0.is_paused', false)
+                ->where('lapaks.0.is_expired', false)
+                ->where('lapaks.0.sisa_detik', $expectedFrozenSeconds)
+                ->where('lapaks.0.sisa_hari', 4)
+                ->where('lapaks.0.expires_at', Carbon::parse('2026-12-15 15:00:00')->toISOString())
+                ->where('lapaks.0.hidden_listing', null)
+                ->where('lapaks.0.active_listing.id', $targetListing->id)
+                ->where('lapaks.0.active_listing.judul', 'Lenovo ThinkPad T14 RAM 8GB Sesuai Foto')
+                ->where('lapaks.0.active_listing.ram_gb', 8)
+                ->where('lapaks.0.active_listing.inquiries_count', 2)
+                ->where('lapaks.0.active_listing.can_edit', true)
+                ->where('lapaks.0.active_listing.can_mark_sold', true)
+                ->has('lapaks.0.history_listings', 1)
+                ->where('auth.unread_notifications_count', 2)
+            );
+
+        $this->assertSame(
+            2,
+            Notification::where('user_id', $this->sellerA->id)
+                ->whereIn('tipe', [NotificationService::TYPE_LISTING_HIDDEN, NotificationService::TYPE_LISTING_RESTORED])
+                ->count()
+        );
+
+        // 6. Majukan waktu +1 hari 6 jam setelah restore (2026-12-12 15:00:00) -> sisa masa sewa kembali berjalan normal (sisa 3 hari)
+        $this->travelTo(Carbon::parse('2026-12-12 15:00:00'));
+
+        $this->actingAs($this->sellerA)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('lapaks.0.status', 'aktif')
+                ->where('lapaks.0.sisa_detik', 3 * 86400)
+                ->where('lapaks.0.sisa_hari', 3)
+            );
+    }
+
+    /**
+     * Phase 4.2: Fallback aman saat tidak ada atau lebih dari satu ModerationAction terbuka,
+     * anomali paused_at tidak menghasilkan nilai negatif atau aksi ilegal, serta bebas N+1 query.
+     */
+    public function test_seller_dashboard_handles_ambiguous_actions_and_invalid_pause_safely_without_n_plus_one(): void
+    {
+        $now = Carbon::parse('2026-12-06 10:00:00');
+        $this->travelTo($now);
+
+        $admin = User::factory()->admin()->verified()->create(['is_suspended' => false]);
+
+        // Kasus 1: Lapak jeda valid tetapi tanpa ModerationAction terbuka -> fallback netral tanpa mengarang alasan
+        $lapakNoAction = Lapak::factory()->create([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'jeda',
+            'started_at' => $now->copy()->subDays(5),
+            'paused_at' => $now->copy()->subDay(),
+            'expires_at' => $now->copy()->addDays(10),
+        ]);
+        $listingNoAction = Listing::factory()->create([
+            'lapak_id' => $lapakNoAction->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'status' => 'tersembunyi',
+        ]);
+
+        // Kasus 2: Lapak jeda dengan > 1 ModerationAction terbuka (ambigu) -> fallback netral tanpa mengarang alasan
+        $lapakAmbiguous = Lapak::factory()->create([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'jeda',
+            'started_at' => $now->copy()->subDays(5),
+            'paused_at' => $now->copy()->subDay(),
+            'expires_at' => $now->copy()->addDays(10),
+        ]);
+        $listingAmbiguous = Listing::factory()->create([
+            'lapak_id' => $lapakAmbiguous->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'status' => 'tersembunyi',
+        ]);
+        ModerationAction::factory()->count(2)->create([
+            'listing_id' => $listingAmbiguous->id,
+            'admin_id' => $admin->id,
+            'kode_alasan' => 'M1',
+            'status' => 'menunggu',
+        ]);
+
+        // Kasus 3: Anomali paused_at (paused_at >= expires_at maupun paused_at null) -> sisa_detik >= 0, tidak expired, can_edit false
+        $lapakInvalidPause = Lapak::factory()->create([
+            'user_id' => $this->sellerA->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'jeda',
+            'started_at' => $now->copy()->subDays(20),
+            'paused_at' => $now->copy()->subDay(),
+            'expires_at' => $now->copy()->subDays(2), // paused_at melewati expires_at -> tidak valid
+        ]);
+        $listingInvalidPause = Listing::factory()->create([
+            'lapak_id' => $lapakInvalidPause->id,
+            'category_id' => $this->category->id,
+            'brand_id' => $this->brand->id,
+            'status' => 'tersembunyi',
+        ]);
+
+        $response = $this->actingAs($this->sellerA)->get(route('dashboard'));
+        $response->assertOk();
+
+        $lapakProps = collect($response->viewData('page')['props']['lapaks'])->keyBy('id');
+
+        // Verifikasi Kasus 1 (0 action terbuka)
+        $this->assertFalse($lapakProps[$lapakNoAction->id]['hidden_listing']['moderation']['has_valid_open_action']);
+        $this->assertNull($lapakProps[$lapakNoAction->id]['hidden_listing']['moderation']['kode_alasan']);
+        $this->assertNull($lapakProps[$lapakNoAction->id]['hidden_listing']['moderation']['alasan']);
+        $this->assertSame($listingNoAction->id, $lapakProps[$lapakNoAction->id]['hidden_listing']['id']);
+
+        // Verifikasi Kasus 2 (> 1 action terbuka ambigu)
+        $this->assertFalse($lapakProps[$lapakAmbiguous->id]['hidden_listing']['moderation']['has_valid_open_action']);
+        $this->assertNull($lapakProps[$lapakAmbiguous->id]['hidden_listing']['moderation']['kode_alasan']);
+        $this->assertNull($lapakProps[$lapakAmbiguous->id]['hidden_listing']['moderation']['alasan']);
+
+        // Verifikasi Kasus 3 (invalid pause: tidak negatif, bukan Masa Sewa Habis, tidak menawarkan aksi edit/sold/replace ilegal)
+        $this->assertFalse($lapakProps[$lapakInvalidPause->id]['has_valid_pause']);
+        $this->assertFalse($lapakProps[$lapakInvalidPause->id]['is_expired']);
+        $this->assertSame(0, $lapakProps[$lapakInvalidPause->id]['sisa_detik']);
+        $this->assertSame(0, $lapakProps[$lapakInvalidPause->id]['sisa_hari']);
+        $this->assertFalse($lapakProps[$lapakInvalidPause->id]['can_replace']);
+        $this->assertFalse($lapakProps[$lapakInvalidPause->id]['hidden_listing']['can_edit']);
+        $this->assertFalse($lapakProps[$lapakInvalidPause->id]['hidden_listing']['can_mark_sold']);
+        $this->assertSame($listingInvalidPause->id, $lapakProps[$lapakInvalidPause->id]['hidden_listing']['id']);
+
+        // Verifikasi query count konstan (bebas N+1) saat jumlah lapak jeda bertambah
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->actingAs($this->sellerA)->get(route('dashboard'))->assertOk();
+        $queriesBeforeExtra = count(DB::getQueryLog());
+
+        for ($i = 0; $i < 4; $i++) {
+            $extraPausedLapak = Lapak::factory()->create([
+                'user_id' => $this->sellerA->id,
+                'plan_id' => $this->plan->id,
+                'status' => 'jeda',
+                'started_at' => $now->copy()->subDays(10),
+                'paused_at' => $now->copy()->subHours(3),
+                'expires_at' => $now->copy()->addDays(15),
+            ]);
+            $extraHidden = Listing::factory()->create([
+                'lapak_id' => $extraPausedLapak->id,
+                'category_id' => $this->category->id,
+                'brand_id' => $this->brand->id,
+                'status' => 'tersembunyi',
+            ]);
+            ModerationAction::factory()->create([
+                'listing_id' => $extraHidden->id,
+                'admin_id' => $admin->id,
+                'kode_alasan' => 'M4',
+                'status' => 'menunggu',
+            ]);
+        }
+
+        DB::flushQueryLog();
+        $this->actingAs($this->sellerA)->get(route('dashboard'))->assertOk();
+        $queriesAfterExtra = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        $this->assertSame($queriesBeforeExtra, $queriesAfterExtra);
     }
 }
