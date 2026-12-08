@@ -7,6 +7,7 @@ import { dashboard } from '@/routes/admin';
 import { index as categoriesBrandsIndex } from '@/routes/admin/categories_brands';
 import { index as moderationIndex } from '@/routes/admin/moderation';
 import { index as plansIndex } from '@/routes/admin/plans';
+import { index as reportsIndex } from '@/routes/admin/reports';
 import { index as transactionsIndex } from '@/routes/admin/transactions';
 import { approve, ktm, reject } from '@/routes/admin/verifikasi';
 
@@ -368,6 +369,16 @@ const getInitials = (name: string) => {
                                 </svg>
                                 <span>Moderasi Listing</span>
                             </div>
+                        </Link>
+
+                        <Link
+                            :href="reportsIndex.url()"
+                            class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/5 transition-all duration-150"
+                        >
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2zm9-13.5V9" />
+                            </svg>
+                            <span>Laporan Listing</span>
                         </Link>
 
                         <Link

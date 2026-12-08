@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Admin\AdminManagementController;
 use App\Http\Controllers\Admin\AdminModerationController;
+use App\Http\Controllers\Admin\AdminReportController;
 use App\Http\Controllers\Admin\VerificationController;
 use App\Http\Controllers\Auth\VerificationStatusController;
 use App\Http\Controllers\CatalogController;
@@ -62,6 +63,10 @@ Route::prefix('admin')->middleware(['auth', 'admin'])->group(function () {
     Route::post('moderasi/{listing}/restore', [AdminModerationController::class, 'restore'])
         ->name('admin.moderation.restore')
         ->whereNumber('listing');
+    Route::get('laporan', [AdminReportController::class, 'index'])->name('admin.reports.index');
+    Route::patch('laporan/{report}/status', [AdminReportController::class, 'updateStatus'])
+        ->name('admin.reports.updateStatus')
+        ->whereNumber('report');
     Route::get('verifikasi/{user}/ktm', [VerificationController::class, 'ktm'])->name('admin.verifikasi.ktm');
     Route::post('verifikasi/{user}/setujui', [VerificationController::class, 'approve'])->name('admin.verifikasi.approve');
     Route::post('verifikasi/{user}/tolak', [VerificationController::class, 'reject'])->name('admin.verifikasi.reject');

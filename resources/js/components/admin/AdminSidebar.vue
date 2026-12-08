@@ -2,6 +2,7 @@
 import { Link } from '@inertiajs/vue3';
 import {
     ArrowLeft,
+    Flag,
     Menu,
     Package,
     Receipt,
@@ -16,11 +17,13 @@ import { dashboard as adminDashboard } from '@/routes/admin';
 import { index as categoriesBrandsIndex } from '@/routes/admin/categories_brands';
 import { index as moderationIndex } from '@/routes/admin/moderation';
 import { index as plansIndex } from '@/routes/admin/plans';
+import { index as reportsIndex } from '@/routes/admin/reports';
 import { index as transactionsIndex } from '@/routes/admin/transactions';
 
 export type AdminActivePage =
     | 'dashboard'
     | 'moderation'
+    | 'reports'
     | 'transactions'
     | 'plans'
     | 'categories_brands';
@@ -109,6 +112,15 @@ const navItemClass = (isActive: boolean) =>
                     >
                         <ShieldAlert class="h-4 w-4 shrink-0" />
                         <span>Moderasi Listing</span>
+                    </Link>
+
+                    <Link
+                        :href="reportsIndex.url()"
+                        :class="navItemClass(activePage === 'reports')"
+                        @click="closeMobile"
+                    >
+                        <Flag class="h-4 w-4 shrink-0" />
+                        <span>Laporan Listing</span>
                     </Link>
 
                     <Link

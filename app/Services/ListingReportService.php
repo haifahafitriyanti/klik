@@ -26,6 +26,19 @@ class ListingReportService
 
     public const INACTIVE_LISTING_MESSAGE = 'Listing ini sudah tidak aktif atau tidak lagi tayang di katalog sehingga tidak dapat dilaporkan.';
 
+    public const FINAL_REPORT_STATUS_MESSAGE = 'Laporan yang sudah selesai bersifat final dan tidak dapat diubah kembali.';
+
+    public const SKIP_REVIEW_STATUS_MESSAGE = 'Laporan berstatus menunggu harus ditandai sedang ditinjau terlebih dahulu sebelum diselesaikan.';
+
+    public const STALE_REPORT_STATUS_MESSAGE = 'Status laporan sudah diperbarui sebelumnya. Muat ulang halaman untuk melihat status terbaru.';
+
+    /**
+     * Daftar status tujuan mutasi laporan yang sah dari antrean admin (siklus: menunggu -> ditinjau -> selesai).
+     *
+     * @var list<string>
+     */
+    public const ALLOWED_ADMIN_TARGET_STATUSES = ['ditinjau', 'selesai'];
+
     public function __construct(
         protected ListingPolicy $listingPolicy
     ) {}
@@ -205,5 +218,65 @@ class ListingReportService
         return str_contains($message, 'uq_reports_one_active_per_user')
             || str_contains($message, 'uq_reports_one_active')
             || (str_contains($message, 'reports.listing_id') && str_contains($message, 'reports.active_reporter_id'));
+    }
+
+    /**
+     * Perbarui status laporan pada antrean admin secara atomik mengikuti siklus ketat
+     * menunggu -> ditinjau -> selesai (selesai bersifat final, tidak dapat diaktifkan kembali).
+     *
+     * Tidak melakukan auto-hide, auto-restore, perubahan status listing/lapak,
+     * maupun pembuatan ModerationAction/Notification.
+     */
+    public function updateStatus(?User $actor, Report|int $report, string $nextStatus): Report
+    {
+        if (! $actor instanceof User || ! $this->listingPolicy->moderate($actor)) {
+            throw new AuthorizationException('Hanya administrator aktif yang berhak memperbarui status laporan.');
+        }
+
+        $normalizedTarget = trim($nextStatus);
+        if (! in_array($normalizedTarget, self::ALLOWED_ADMIN_TARGET_STATUSES, true)) {
+            throw new DomainException('Status tujuan laporan tidak valid.');
+        }
+
+        $reportId = $report instanceof Report ? (int) $report->id : $report;
+
+        return DB::transaction(function () use ($actor, $reportId, $normalizedTarget): Report {
+            /** @var Report|null $lockedReport */
+            $lockedReport = Report::query()
+                ->whereKey($reportId)
+                ->lockForUpdate()
+                ->first();
+
+            /** @var User|null $freshAdmin */
+            $freshAdmin = User::query()->find($actor->id);
+            if (! $freshAdmin instanceof User || ! $this->listingPolicy->moderate($freshAdmin)) {
+                throw new AuthorizationException('Hanya administrator aktif yang berhak memperbarui status laporan.');
+            }
+
+            if (! $lockedReport instanceof Report) {
+                throw new DomainException('Laporan listing tidak ditemukan.');
+            }
+
+            if ($lockedReport->status === 'selesai') {
+                throw new DomainException(self::FINAL_REPORT_STATUS_MESSAGE);
+            }
+
+            if ($lockedReport->status === $normalizedTarget) {
+                throw new DomainException(self::STALE_REPORT_STATUS_MESSAGE);
+            }
+
+            if ($lockedReport->status === 'menunggu' && $normalizedTarget === 'selesai') {
+                throw new DomainException(self::SKIP_REVIEW_STATUS_MESSAGE);
+            }
+
+            if ($lockedReport->status !== 'menunggu' && $lockedReport->status !== 'ditinjau') {
+                throw new DomainException('Perubahan status laporan tidak diizinkan.');
+            }
+
+            $lockedReport->status = $normalizedTarget;
+            $lockedReport->save();
+
+            return $lockedReport;
+        });
     }
 }
