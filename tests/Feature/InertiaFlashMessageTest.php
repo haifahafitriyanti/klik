@@ -110,7 +110,7 @@ test('panel admin menerima flash message dari aksi controller tanpa membocorkan 
     $pageResponse = $this->actingAs($admin)->get(route('admin.plans.index'));
     $pageResponse->assertOk()
         ->assertInertia(fn (Assert $page) => $page
-            ->component('Admin/Plans')
+            ->component('admin/Plans')
             ->where('flash.success', 'Paket Paket Uji Flash Updated berhasil diperbarui.')
             ->where('flash.error', null)
             ->where('flash.warning', null)

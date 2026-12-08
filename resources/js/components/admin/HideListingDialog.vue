@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useForm } from '@inertiajs/vue3';
 import { Laptop, TriangleAlert } from '@lucide/vue';
-import { computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
     Dialog,
     DialogContent,
@@ -59,7 +59,10 @@ const formatCurrency = (value: number) =>
 const resetForm = () => {
     form.reset();
     form.clearErrors();
+    domainError.value = null;
 };
+
+const domainError = ref<string | null>(null);
 
 watch(
     () => props.listing?.id,
@@ -83,12 +86,24 @@ const submit = () => {
         return;
     }
 
+    domainError.value = null;
+
     form.post(hide.url(props.listing.id), {
         preserveScroll: true,
-        onSuccess: () => {
-            resetForm();
-            emit('update:open', false);
-            emit('hidden');
+        onSuccess: (page) => {
+            const flash = (
+                page.props as {
+                    flash?: { success?: string | null; error?: string | null };
+                }
+            ).flash;
+
+            if (flash?.success && !flash?.error) {
+                resetForm();
+                emit('update:open', false);
+                emit('hidden');
+            } else {
+                domainError.value = flash?.error ?? 'Terjadi kesalahan. Silakan coba lagi.';
+            }
         },
     });
 };
@@ -202,6 +217,15 @@ const submit = () => {
                         Penjual tetap dapat memperbaiki listing selama masa moderasi.
                     </p>
                 </div>
+
+                <!-- Domain error dari server -->
+                <p
+                    v-if="domainError"
+                    class="rounded-xl border border-red-500/30 bg-red-500/10 p-2.5 text-[11px] font-semibold text-red-300"
+                    role="alert"
+                >
+                    {{ domainError }}
+                </p>
 
                 <DialogFooter class="gap-2 sm:gap-2">
                     <button

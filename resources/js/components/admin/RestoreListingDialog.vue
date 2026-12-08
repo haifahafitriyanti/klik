@@ -98,10 +98,13 @@ watch(
             confirmedActionId.value = action.value?.id ?? null;
             openedAt.value = new Date();
             form.clearErrors();
+            domainError.value = null;
         }
     },
     { immediate: true }
 );
+
+const domainError = ref<string | null>(null);
 
 const handleOpenChange = (value: boolean) => {
     if (!value && form.processing) {
@@ -133,10 +136,12 @@ const submit = () => {
                     }
                 ).flash;
 
-                emit('update:open', false);
-
                 if (flash?.success && !flash?.error) {
+                    domainError.value = null;
+                    emit('update:open', false);
                     emit('restored');
+                } else {
+                    domainError.value = flash?.error ?? 'Terjadi kesalahan. Silakan coba lagi.';
                 }
             },
         }
@@ -208,6 +213,15 @@ const submit = () => {
                     role="alert"
                 >
                     {{ form.errors.moderation_action_id }}
+                </p>
+
+                <!-- Domain error dari server -->
+                <p
+                    v-if="domainError"
+                    class="rounded-xl border border-red-500/30 bg-red-500/10 p-2.5 text-[11px] font-semibold text-red-300"
+                    role="alert"
+                >
+                    {{ domainError }}
                 </p>
 
                 <DialogFooter class="gap-2 sm:gap-2">

@@ -289,7 +289,7 @@ test('8 & 14. webhook berhasil setelah cancel menandai perlu_tinjauan tanpa memb
         ->get(route('admin.transactions.index'))
         ->assertOk()
         ->assertInertia(fn (Assert $page) => $page
-            ->component('Admin/Transactions')
+            ->component('admin/Transactions')
             ->where('transactions.data.0.order_id', $tx->order_id)
             ->where('transactions.data.0.status', 'cancel')
             ->where('transactions.data.0.gateway_status', 'settlement')
