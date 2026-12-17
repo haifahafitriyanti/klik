@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3';
-import { ArrowLeft, ExternalLink, FileText } from '@lucide/vue';
+import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
+import { ArrowLeft, CheckCircle2, ExternalLink, FileText, XCircle } from '@lucide/vue';
+import { computed, ref } from 'vue';
+import { decide as decideAppealRoute } from '@/actions/App/Http/Controllers/Admin/AdminAppealController';
 import AdminSidebar from '@/components/admin/AdminSidebar.vue';
+import FlashAlert from '@/components/marketplace/FlashAlert.vue';
 import { index as appealsIndex } from '@/routes/admin/appeals';
 
 interface HistoryItem {
@@ -17,7 +20,7 @@ interface HistoryItem {
     bukti_url: string | null;
 }
 
-defineProps<{
+const props = defineProps<{
     feature_enabled: boolean;
     appeal: {
         id: number;
@@ -76,6 +79,68 @@ defineProps<{
     } | null;
     history: HistoryItem[];
 }>();
+
+const page = usePage<{
+    flash?: { success?: string; error?: string };
+}>();
+
+const canShowDecisionActions = computed(
+    () =>
+        props.feature_enabled &&
+        props.appeal.status === 'menunggu' &&
+        props.moderation?.status === 'banding',
+);
+
+const isDecisionModalOpen = ref(false);
+const snapshotAppealId = ref<number>(0);
+const snapshotActionId = ref<number>(0);
+const decisionForm = useForm({
+    decision: 'diterima' as 'diterima' | 'ditolak',
+    moderation_action_id: 0,
+    catatan_admin: '',
+});
+
+const openDecisionModal = (decision: 'diterima' | 'ditolak') => {
+    if (!canShowDecisionActions.value || !props.moderation) {
+        return;
+    }
+    snapshotAppealId.value = props.appeal.id;
+    snapshotActionId.value = props.moderation.id;
+    decisionForm.clearErrors();
+    decisionForm.decision = decision;
+    decisionForm.moderation_action_id = props.moderation.id;
+    decisionForm.catatan_admin = '';
+    isDecisionModalOpen.value = true;
+};
+
+const closeDecisionModal = () => {
+    if (decisionForm.processing) {
+        return;
+    }
+    isDecisionModalOpen.value = false;
+    decisionForm.clearErrors();
+};
+
+const handleDecisionSubmit = () => {
+    if (decisionForm.processing || snapshotAppealId.value <= 0) {
+        return;
+    }
+
+    decisionForm.moderation_action_id = snapshotActionId.value;
+    decisionForm.post(decideAppealRoute.url(snapshotAppealId.value), {
+        preserveScroll: true,
+        onSuccess: () => {
+            const hasFlashSuccess = Boolean(page.props.flash?.success);
+            const hasFlashError = Boolean(page.props.flash?.error);
+            const hasFormErrors = Object.keys(decisionForm.errors).length > 0;
+
+            if (hasFlashSuccess && !hasFlashError && !hasFormErrors) {
+                isDecisionModalOpen.value = false;
+                decisionForm.reset('catatan_admin');
+            }
+        },
+    });
+};
 </script>
 
 <template>
@@ -85,6 +150,17 @@ defineProps<{
         <AdminSidebar active-page="appeals" />
 
         <main class="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 space-y-6">
+            <FlashAlert
+                v-if="page.props.flash?.success"
+                type="success"
+                :message="page.props.flash.success"
+            />
+            <FlashAlert
+                v-if="page.props.flash?.error && !isDecisionModalOpen"
+                type="error"
+                :message="page.props.flash.error"
+            />
+
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <Link
                     :href="appealsIndex.url()"
@@ -146,6 +222,25 @@ defineProps<{
                         </a>
                         <p v-else class="text-xs text-[#A7B1C0]">Penjual tidak melampirkan file bukti.</p>
                     </div>
+
+                    <div v-if="canShowDecisionActions" class="flex flex-wrap items-center gap-3 pt-4 border-t border-white/10">
+                        <button
+                            type="button"
+                            @click="openDecisionModal('diterima')"
+                            class="inline-flex items-center gap-2 rounded-xl bg-[#00EFA5] px-4 py-2.5 text-xs font-extrabold text-[#0B1019] hover:bg-[#00d694] transition"
+                        >
+                            <CheckCircle2 class="h-4 w-4" />
+                            <span>Terima Banding</span>
+                        </button>
+                        <button
+                            type="button"
+                            @click="openDecisionModal('ditolak')"
+                            class="inline-flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-xs font-bold text-rose-200 hover:bg-rose-500/25 transition"
+                        >
+                            <XCircle class="h-4 w-4" />
+                            <span>Tolak Banding</span>
+                        </button>
+                    </div>
                 </section>
 
                 <!-- Ringkasan Listing Terkini (yang diedit penjual) -->
@@ -189,5 +284,108 @@ defineProps<{
                 </div>
             </section>
         </main>
+
+        <!-- Dialog Keputusan Banding Administrator (FR-54..57, FR-62, FR-70) -->
+        <div
+            v-if="isDecisionModalOpen"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto"
+        >
+            <div class="w-full max-w-lg rounded-3xl border border-[#293443] bg-[#141D2A] p-6 sm:p-8 shadow-2xl space-y-4">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-lg font-extrabold text-white">
+                        {{ decisionForm.decision === 'diterima' ? 'Konfirmasi Terima Banding' : 'Konfirmasi Tolak Banding' }}
+                    </h3>
+                    <button
+                        type="button"
+                        @click="closeDecisionModal"
+                        :disabled="decisionForm.processing"
+                        class="text-[#A7B1C0] hover:text-white"
+                    >
+                        &times;
+                    </button>
+                </div>
+
+                <!-- Ringkasan Dampak Keputusan -->
+                <div
+                    class="rounded-xl border p-3.5 text-xs leading-relaxed"
+                    :class="
+                        decisionForm.decision === 'diterima'
+                            ? 'border-[#00EFA5]/30 bg-[#00EFA5]/10 text-[#D5DCE6]'
+                            : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+                    "
+                >
+                    <p v-if="decisionForm.decision === 'diterima'">
+                        Banding #{{ appeal.nomor_banding }} akan <strong>diterima</strong>. Listing &amp; lapak kembali aktif, masa sewa digeser sesuai durasi jeda aktual, dan notifikasi <code>appeal_result</code> dikirim ke penjual.
+                    </p>
+                    <p v-else-if="appeal.nomor_banding < 3">
+                        Banding #{{ appeal.nomor_banding }} akan <strong>ditolak</strong>. Tindakan moderasi kembali berstatus <code>menunggu</code> dan penjual mendapatkan tenggat waktu baru untuk mengajukan banding berikutnya.
+                    </p>
+                    <div v-else class="space-y-1.5">
+                        <p>
+                            Ini adalah <strong>banding ke-3 (terakhir)</strong>. Penolakan akan menutup lapak secara permanen (<code>ditutup</code>, sisa sewa hangus tanpa refund, <code>paused_at</code> dipertahankan sebagai histori) apabila syarat FR-27 terpenuhi.
+                        </p>
+                        <p v-if="lapak && !lapak.has_adequate_tc_version" class="font-bold text-amber-300">
+                            Peringatan FR-27: Lapak ini adalah lapak lama tanpa persetujuan T&amp;C versi terbaru sehingga penutupan permanen akan diblokir oleh sistem.
+                        </p>
+                    </div>
+                </div>
+
+                <div
+                    v-if="actor_separation?.warning"
+                    class="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200"
+                >
+                    {{ actor_separation.warning }}
+                </div>
+
+                <div
+                    v-if="decisionForm.errors.decision || page.props.flash?.error"
+                    class="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200"
+                >
+                    {{ decisionForm.errors.decision || page.props.flash?.error }}
+                </div>
+
+                <form @submit.prevent="handleDecisionSubmit" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-[#A7B1C0] mb-1">
+                            {{ decisionForm.decision === 'ditolak' ? 'Alasan Penolakan (Wajib, minimal 10 karakter)' : 'Catatan Keputusan (Opsional)' }}
+                        </label>
+                        <textarea
+                            v-model="decisionForm.catatan_admin"
+                            rows="4"
+                            maxlength="1000"
+                            :required="decisionForm.decision === 'ditolak'"
+                            placeholder="Tuliskan catatan atau alasan keputusan secara jelas..."
+                            class="w-full rounded-xl border border-[#293443] bg-[#0B1019] px-4 py-2.5 text-xs text-white focus:border-[#00EFA5] focus:outline-none"
+                        ></textarea>
+                        <p v-if="decisionForm.errors.catatan_admin" class="mt-1 text-[11px] text-rose-300">
+                            {{ decisionForm.errors.catatan_admin }}
+                        </p>
+                    </div>
+
+                    <div class="flex justify-end gap-3 pt-4 border-t border-white/10">
+                        <button
+                            type="button"
+                            @click="closeDecisionModal"
+                            :disabled="decisionForm.processing"
+                            class="rounded-xl px-4 py-2.5 text-xs font-bold text-white hover:bg-white/10 transition disabled:opacity-50"
+                        >
+                            Batal
+                        </button>
+                        <button
+                            type="submit"
+                            :disabled="decisionForm.processing"
+                            class="rounded-xl px-5 py-2.5 text-xs font-extrabold transition disabled:opacity-50"
+                            :class="
+                                decisionForm.decision === 'diterima'
+                                    ? 'bg-[#00EFA5] text-[#0B1019] hover:bg-[#00d694]'
+                                    : 'bg-rose-500 text-white hover:bg-rose-600'
+                            "
+                        >
+                            {{ decisionForm.processing ? 'Memproses...' : decisionForm.decision === 'diterima' ? 'Konfirmasi Terima' : 'Konfirmasi Tolak' }}
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
     </div>
 </template>

@@ -357,14 +357,22 @@ class ModerationService
                 'paused_at' => $now,
             ]);
 
-            // 8. Catat satu baris ModerationAction terbuka (response_deadline +72 jam hanya pemenuhan NOT NULL di Minggu 8)
+            // 8. Catat satu baris ModerationAction terbuka.
+            // Aktifkan deadline & marker deadline_activated_at hanya bila fitur banding aktif dan lapak memenuhi FR-27 tc_version.
+            $appealConfig = $this->appealConfigService ?? app(AppealConfigService::class);
+            $isAppealCycleEligible = $appealConfig->isEnabled()
+                && $appealConfig->hasAdequateTcVersion($lockedLapak->tc_version);
+
             $moderationAction = ModerationAction::create([
                 'listing_id' => $lockedListing->id,
                 'admin_id' => $freshAdmin->id,
                 'kode_alasan' => $reason->value,
                 'alasan' => $formattedReason,
                 'hidden_at' => $now,
-                'response_deadline' => $now->copy()->addHours(self::PLACEHOLDER_RESPONSE_DEADLINE_HOURS),
+                'response_deadline' => $isAppealCycleEligible
+                    ? $appealConfig->calculateDeadline($now)
+                    : $now->copy()->addHours(self::PLACEHOLDER_RESPONSE_DEADLINE_HOURS),
+                'deadline_activated_at' => $isAppealCycleEligible ? $now : null,
                 'status' => 'menunggu',
                 'resolved_at' => null,
             ]);
@@ -498,7 +506,12 @@ class ModerationService
         }
 
         $appealConfig = $this->appealConfigService ?? app(AppealConfigService::class);
-        if ($appealConfig->isEnabled() && $appealConfig->isDeadlinePassed($referenceNow, $openAction->response_deadline)) {
+        if (
+            $appealConfig->isEnabled()
+            && $openAction->deadline_activated_at !== null
+            && $appealConfig->hasAdequateTcVersion($resolvedLapak->tc_version)
+            && $appealConfig->isDeadlinePassed($referenceNow, $openAction->response_deadline)
+        ) {
             return [
                 'eligible' => false,
                 'reason' => 'Tenggat waktu banding telah berakhir sehingga pemulihan langsung tidak lagi diizinkan.',

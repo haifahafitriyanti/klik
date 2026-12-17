@@ -65,6 +65,7 @@ function createRejectableAppealScenario(int $nomorBanding, ?string $tcVersion, C
         'status' => 'banding',
         'hidden_at' => $pausedAt,
         'response_deadline' => $pausedAt->copy()->addHours(72),
+        'deadline_activated_at' => $pausedAt,
         'resolved_at' => null,
         'resolved_by' => null,
     ]);

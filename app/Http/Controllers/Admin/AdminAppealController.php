@@ -3,12 +3,16 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\DecideAppealRequest;
 use App\Models\Appeal;
 use App\Models\ModerationAction;
 use App\Models\User;
 use App\Services\AppealConfigService;
 use App\Services\AppealDecisionService;
 use Carbon\CarbonInterface;
+use DomainException;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -276,6 +280,68 @@ class AdminAppealController extends Controller
                 ])->values()
                 : [],
         ]);
+    }
+
+    /**
+     * Proses keputusan administrator (terima/tolak) atas pengajuan banding secara atomik (FR-54–57, FR-62, FR-70).
+     */
+    public function decide(
+        DecideAppealRequest $request,
+        Appeal $appeal,
+        AppealConfigService $configService,
+        AppealDecisionService $decisionService
+    ): RedirectResponse {
+        if (! $configService->isEnabled()) {
+            abort(404);
+        }
+
+        $appeal->loadMissing('moderationAction');
+        $listingId = $appeal->moderationAction?->listing_id;
+
+        if ($listingId === null) {
+            return back()
+                ->withErrors(['decision' => 'Listing terkait pengajuan banding tidak ditemukan.'])
+                ->with('error', 'Listing terkait pengajuan banding tidak ditemukan.');
+        }
+
+        $decision = (string) $request->validated('decision');
+        $expectedActionId = (int) $request->validated('moderation_action_id');
+        $note = $request->validated('catatan_admin');
+        $noteString = is_string($note) ? $note : null;
+
+        try {
+            if ($decision === AppealDecisionService::DECISION_ACCEPT) {
+                $decisionService->accept(
+                    $request->user(),
+                    $listingId,
+                    $expectedActionId,
+                    $appeal->id,
+                    $noteString
+                );
+
+                return back()->with('success', 'Banding diterima. Listing dan masa sewa lapak telah dipulihkan.');
+            }
+
+            $decided = $decisionService->reject(
+                $request->user(),
+                $listingId,
+                $expectedActionId,
+                $appeal->id,
+                (string) $noteString
+            );
+
+            $message = $decided->batas_banding_berikutnya === null
+                ? 'Banding ketiga ditolak. Lapak ditutup secara permanen sesuai ketentuan FR-27.'
+                : 'Banding ditolak. Penjual diberikan tenggat pengajuan banding berikutnya.';
+
+            return back()->with('success', $message);
+        } catch (AuthorizationException $e) {
+            abort(403, $e->getMessage());
+        } catch (DomainException $e) {
+            return back()
+                ->withErrors(['decision' => $e->getMessage()])
+                ->with('error', $e->getMessage());
+        }
     }
 
     protected function formatTimestamp(CarbonInterface $timestamp): string

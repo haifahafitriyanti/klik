@@ -44,6 +44,7 @@ function createAppealableScenario(?Carbon $now = null, ?Carbon $deadline = null)
         'status' => 'jeda',
         'paused_at' => $reference->copy()->subHour(),
         'expires_at' => $reference->copy()->addDays(30),
+        'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
     ]);
 
     $listing = Listing::factory()->create([
@@ -57,6 +58,7 @@ function createAppealableScenario(?Carbon $now = null, ?Carbon $deadline = null)
         'status' => 'menunggu',
         'hidden_at' => $reference->copy()->subHour(),
         'response_deadline' => $deadline ?? $reference->copy()->addHours(71),
+        'deadline_activated_at' => $reference->copy()->subHour(),
         'resolved_at' => null,
         'resolved_by' => null,
     ]);

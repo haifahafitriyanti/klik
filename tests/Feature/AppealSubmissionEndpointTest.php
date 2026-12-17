@@ -5,6 +5,7 @@ use App\Models\Lapak;
 use App\Models\Listing;
 use App\Models\ModerationAction;
 use App\Models\User;
+use App\Services\AppealConfigService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -49,6 +50,7 @@ function createAppealEndpointScenario(?Carbon $now = null, ?Carbon $deadline = n
         'status' => 'jeda',
         'paused_at' => $reference->copy()->subHour(),
         'expires_at' => $reference->copy()->addDays(30),
+        'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
     ]);
 
     $listing = Listing::factory()->create([
@@ -62,6 +64,7 @@ function createAppealEndpointScenario(?Carbon $now = null, ?Carbon $deadline = n
         'status' => 'menunggu',
         'hidden_at' => $reference->copy()->subHour(),
         'response_deadline' => $deadline ?? $reference->copy()->addHours(71),
+        'deadline_activated_at' => $reference->copy()->subHour(),
         'resolved_at' => null,
         'resolved_by' => null,
     ]);

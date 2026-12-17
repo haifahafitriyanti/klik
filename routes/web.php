@@ -75,6 +75,9 @@ Route::prefix('admin')->middleware(['auth', 'admin'])->group(function () {
     Route::get('banding/{appeal}', [AdminAppealController::class, 'show'])
         ->name('admin.appeals.show')
         ->whereNumber('appeal');
+    Route::post('banding/{appeal}/keputusan', [AdminAppealController::class, 'decide'])
+        ->name('admin.appeals.decide')
+        ->whereNumber('appeal');
     Route::get('laporan', [AdminReportController::class, 'index'])->name('admin.reports.index');
     Route::patch('laporan/{report}/status', [AdminReportController::class, 'updateStatus'])
         ->name('admin.reports.updateStatus')

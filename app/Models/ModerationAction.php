@@ -17,6 +17,7 @@ use Illuminate\Support\Carbon;
  * @property string $alasan
  * @property Carbon $hidden_at
  * @property Carbon $response_deadline
+ * @property Carbon|null $deadline_activated_at
  * @property string $status
  * @property Carbon|null $resolved_at
  * @property int|null $resolved_by
@@ -38,6 +39,7 @@ class ModerationAction extends Model
         'alasan',
         'hidden_at',
         'response_deadline',
+        'deadline_activated_at',
         'status',
         'resolved_at',
         'resolved_by',
@@ -51,6 +53,7 @@ class ModerationAction extends Model
         return [
             'hidden_at' => 'datetime',
             'response_deadline' => 'datetime',
+            'deadline_activated_at' => 'datetime',
             'resolved_at' => 'datetime',
             'resolved_by' => 'integer',
         ];

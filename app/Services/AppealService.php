@@ -207,6 +207,24 @@ class AppealService
             ];
         }
 
+        if (! $this->configService->hasAdequateTcVersion($resolvedLapak->tc_version)) {
+            return [
+                'eligible' => false,
+                'reason' => 'Lapak lama belum memiliki persetujuan syarat ketentuan versi terbaru (FR-27) sehingga tidak dapat memulai siklus banding otomatis.',
+                'action' => null,
+                'next_nomor' => null,
+            ];
+        }
+
+        if ($openAction->deadline_activated_at === null) {
+            return [
+                'eligible' => false,
+                'reason' => 'Tenggat waktu banding untuk tindakan moderasi ini belum diaktifkan.',
+                'action' => null,
+                'next_nomor' => null,
+            ];
+        }
+
         $referenceNow = $now ?? Carbon::now();
         if ($this->configService->isDeadlinePassed($referenceNow, $openAction->response_deadline)) {
             return [

@@ -216,6 +216,7 @@ test('direct restore diblokir pasca-deadline ketika fitur banding aktif, namun t
         'status' => 'jeda',
         'paused_at' => $deadline->copy()->subHours(72),
         'expires_at' => $deadline->copy()->addDays(20),
+        'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
     ]);
     $listing = Listing::factory()->create([
         'lapak_id' => $lapak->id,
@@ -227,6 +228,7 @@ test('direct restore diblokir pasca-deadline ketika fitur banding aktif, namun t
         'status' => 'menunggu',
         'hidden_at' => $deadline->copy()->subHours(72),
         'response_deadline' => $deadline,
+        'deadline_activated_at' => $deadline->copy()->subHours(72),
     ]);
 
     // Saat fitur banding ON dan now >= deadline -> direct restore diblokir

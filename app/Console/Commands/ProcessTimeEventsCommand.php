@@ -2,9 +2,12 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Appeal;
 use App\Models\Lapak;
 use App\Models\Listing;
+use App\Models\ModerationAction;
 use App\Models\Transaction;
+use App\Services\AppealConfigService;
 use App\Services\MidtransService;
 use App\Services\NotificationService;
 use App\Services\PaymentActivationService;
@@ -34,7 +37,8 @@ class ProcessTimeEventsCommand extends Command
     public function __construct(
         protected MidtransService $midtransService,
         protected PaymentActivationService $activationService,
-        protected NotificationService $notificationService
+        protected NotificationService $notificationService,
+        protected ?AppealConfigService $appealConfigService = null
     ) {
         parent::__construct();
     }
@@ -50,10 +54,111 @@ class ProcessTimeEventsCommand extends Command
         $cleanedPhotos = $this->cleanupOrphanPhotos();
         $expiredLapaks = $this->expireLapaksAndListings();
         $remindersSent = $this->sendExpirationReminders();
+        $closedNoAppeal = $this->closeExpiredModerationActionsWithoutAppeal();
 
-        $this->info("Selesai: {$reconciled} transaksi diproses, {$cleanedPhotos} foto yatim dibersihkan, {$expiredLapaks} lapak kedaluwarsa, {$remindersSent} pengingat masa sewa dikirim.");
+        $this->info("Selesai: {$reconciled} transaksi diproses, {$cleanedPhotos} foto yatim dibersihkan, {$expiredLapaks} lapak kedaluwarsa, {$remindersSent} pengingat masa sewa dikirim, {$closedNoAppeal} lapak ditutup tanpa banding.");
 
         return Command::SUCCESS;
+    }
+
+    /**
+     * FR-83: Tutup otomatis lapak moderasi yang melewati tenggat banding sah tanpa pengajuan banding pending.
+     * Menggunakan urutan lock kanonik Lapak -> Listing -> ModerationAction -> Appeal.
+     */
+    protected function closeExpiredModerationActionsWithoutAppeal(): int
+    {
+        $appealConfig = $this->appealConfigService ?? app(AppealConfigService::class);
+        if (! $appealConfig->isAutoCloseEnabled()) {
+            return 0;
+        }
+
+        $now = Carbon::now();
+        $closedCount = 0;
+
+        ModerationAction::query()
+            ->where('status', 'menunggu')
+            ->whereNull('resolved_at')
+            ->whereNotNull('deadline_activated_at')
+            ->where('response_deadline', '<=', $now)
+            ->orderBy('id')
+            ->chunkById(100, function ($actions) use ($appealConfig, $now, &$closedCount): void {
+                foreach ($actions as $action) {
+                    DB::transaction(function () use ($action, $appealConfig, $now, &$closedCount): void {
+                        $listingId = $action->listing_id;
+                        $lapakId = Listing::query()->whereKey($listingId)->value('lapak_id');
+                        if ($lapakId === null) {
+                            return;
+                        }
+
+                        // Urutan lock kanonik: Lapak -> Listing -> ModerationAction -> Appeal
+                        /** @var Lapak|null $lockedLapak */
+                        $lockedLapak = Lapak::query()->whereKey($lapakId)->lockForUpdate()->first();
+                        /** @var Listing|null $lockedListing */
+                        $lockedListing = Listing::query()->whereKey($listingId)->lockForUpdate()->first();
+                        /** @var ModerationAction|null $lockedAction */
+                        $lockedAction = ModerationAction::query()->whereKey($action->id)->lockForUpdate()->first();
+
+                        if (
+                            ! $lockedLapak instanceof Lapak
+                            || ! $lockedListing instanceof Listing
+                            || ! $lockedAction instanceof ModerationAction
+                            || (int) $lockedListing->lapak_id !== (int) $lockedLapak->id
+                        ) {
+                            return;
+                        }
+
+                        $hasPendingAppeal = Appeal::query()
+                            ->where('moderation_action_id', $lockedAction->id)
+                            ->where('status', 'menunggu')
+                            ->lockForUpdate()
+                            ->exists();
+
+                        if (
+                            $hasPendingAppeal
+                            || $lockedAction->status !== 'menunggu'
+                            || $lockedAction->resolved_at !== null
+                            || $lockedAction->deadline_activated_at === null
+                            || ! $appealConfig->isDeadlinePassed($now, $lockedAction->response_deadline)
+                            || $lockedListing->status !== 'tersembunyi'
+                            || $lockedLapak->status !== 'jeda'
+                            || $lockedLapak->paused_at === null
+                            || ! $appealConfig->hasAdequateTcVersion($lockedLapak->tc_version)
+                        ) {
+                            return;
+                        }
+
+                        // Tutup permanen secara sistem (resolved_by = null, paused_at dipertahankan sebagai histori)
+                        $lockedAction->update([
+                            'status' => 'tanpa_banding',
+                            'resolved_at' => $now,
+                            'resolved_by' => null,
+                        ]);
+
+                        $lockedLapak->update([
+                            'status' => 'ditutup',
+                        ]);
+
+                        $judul = trim(preg_replace('/\s+/u', ' ', strip_tags((string) $lockedListing->judul)) ?? '');
+                        $dashboardPath = route('dashboard', [], false);
+                        $message = implode(' ', [
+                            "Tenggat waktu pengajuan banding untuk listing laptop \"{$judul}\" telah berakhir tanpa pengajuan banding.",
+                            'Lapak Anda ditutup secara permanen dan sisa masa sewa dinyatakan hangus sesuai syarat ketentuan.',
+                            "Lihat riwayat pada Dashboard Penjual ({$dashboardPath}).",
+                        ]);
+
+                        $this->notificationService->create(
+                            $lockedLapak->user_id,
+                            NotificationService::TYPE_LAPAK_CLOSED,
+                            $lockedListing->id,
+                            $message
+                        );
+
+                        $closedCount++;
+                    });
+                }
+            });
+
+        return $closedCount;
     }
 
     /**

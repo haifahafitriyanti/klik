@@ -68,6 +68,7 @@ class SellerDashboardController extends Controller
                                 'alasan',
                                 'hidden_at',
                                 'response_deadline',
+                                'deadline_activated_at',
                                 'status',
                                 'resolved_at',
                             ])
@@ -754,6 +755,8 @@ class SellerDashboardController extends Controller
 
                 $showDeadline = $isAppealFeatureEnabled
                     && $openAction->status === 'menunggu'
+                    && $openAction->deadline_activated_at !== null
+                    && $appealConfig->hasAdequateTcVersion($lapak->tc_version)
                     && ! $hasPendingAppeal;
 
                 $data['moderation'] = [
