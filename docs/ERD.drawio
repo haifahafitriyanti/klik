@@ -412,6 +412,9 @@
         <mxCell id="r_lapaks_10" value="reminder_sent_at : timestamp, null" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=6;spacingRight=4;overflow=hidden;rotatable=0;fontSize=11;" vertex="1" parent="t_lapaks">
           <mxGeometry y="228" width="330" height="20" as="geometry"/>
         </mxCell>
+        <mxCell id="r_lapaks_tc_version" value="tc_version : varchar(32), null" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=6;spacingRight=4;overflow=hidden;rotatable=0;fontSize=11;" vertex="1" parent="t_lapaks">
+          <mxGeometry y="248" width="330" height="20" as="geometry"/>
+        </mxCell>
         <mxCell id="r_transactions_0" value="[PK] id : bigint" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=6;spacingRight=4;overflow=hidden;rotatable=0;fontSize=11;fontStyle=1;" vertex="1" parent="t_transactions">
           <mxGeometry y="28" width="330" height="20" as="geometry"/>
         </mxCell>
@@ -463,6 +466,9 @@
         <mxCell id="r_transactions_16" value="review_reason : text, null" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=6;spacingRight=4;overflow=hidden;rotatable=0;fontSize=11;" vertex="1" parent="t_transactions">
           <mxGeometry y="348" width="330" height="20" as="geometry"/>
         </mxCell>
+        <mxCell id="r_transactions_tc_version" value="tc_version : varchar(32), null" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=6;spacingRight=4;overflow=hidden;rotatable=0;fontSize=11;" vertex="1" parent="t_transactions">
+          <mxGeometry y="368" width="330" height="20" as="geometry"/>
+        </mxCell>
         <mxCell id="r_moderation_actions_0" value="[PK] id : bigint" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=6;spacingRight=4;overflow=hidden;rotatable=0;fontSize=11;fontStyle=1;" vertex="1" parent="t_moderation_actions">
           <mxGeometry y="28" width="390" height="20" as="geometry"/>
         </mxCell>
@@ -489,6 +495,9 @@
         </mxCell>
         <mxCell id="r_moderation_actions_resolved_by" value="[FK] resolved_by (→ users, null, ON DEL SET NULL) : bigint" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=6;spacingRight=4;overflow=hidden;rotatable=0;fontSize=11;" vertex="1" parent="t_moderation_actions">
           <mxGeometry y="188" width="390" height="20" as="geometry"/>
+        </mxCell>
+        <mxCell id="r_moderation_actions_deadline_activated_at" value="deadline_activated_at : timestamp, null" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=6;spacingRight=4;overflow=hidden;rotatable=0;fontSize=11;" vertex="1" parent="t_moderation_actions">
+          <mxGeometry y="208" width="390" height="20" as="geometry"/>
         </mxCell>
         <mxCell id="r_moderation_actions_8" value="kode_alasan : enum(M1,M2,M3,M4,M5,M6,M7,M8)" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=6;spacingRight=4;overflow=hidden;rotatable=0;fontSize=11;" vertex="1" parent="t_moderation_actions">
           <mxGeometry y="208" width="390" height="20" as="geometry"/>
