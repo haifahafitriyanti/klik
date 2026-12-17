@@ -53,6 +53,7 @@ class PaymentActivationService
                 'harga_saat_beli' => (int) $lockedTransaction->jumlah,
                 'durasi_hari' => $durasiHari,
                 'tc_accepted_at' => $lockedTransaction->tc_accepted_at,
+                'tc_version' => $lockedTransaction->tc_version,
                 'started_at' => $now,
                 'expires_at' => $expiresAt,
             ]);

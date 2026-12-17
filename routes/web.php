@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\AdminAppealController;
 use App\Http\Controllers\Admin\AdminManagementController;
 use App\Http\Controllers\Admin\AdminModerationController;
 use App\Http\Controllers\Admin\AdminReportController;
@@ -70,6 +71,10 @@ Route::prefix('admin')->middleware(['auth', 'admin'])->group(function () {
     Route::post('moderasi/{listing}/restore', [AdminModerationController::class, 'restore'])
         ->name('admin.moderation.restore')
         ->whereNumber('listing');
+    Route::get('banding', [AdminAppealController::class, 'index'])->name('admin.appeals.index');
+    Route::get('banding/{appeal}', [AdminAppealController::class, 'show'])
+        ->name('admin.appeals.show')
+        ->whereNumber('appeal');
     Route::get('laporan', [AdminReportController::class, 'index'])->name('admin.reports.index');
     Route::patch('laporan/{report}/status', [AdminReportController::class, 'updateStatus'])
         ->name('admin.reports.updateStatus')

@@ -23,6 +23,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $gateway_status
  * @property Carbon $expires_at
  * @property Carbon $tc_accepted_at
+ * @property string|null $tc_version
  * @property bool $perlu_tinjauan
  * @property string|null $review_reason
  * @property Carbon|null $created_at
@@ -48,6 +49,7 @@ class Transaction extends Model
         'form_payload',
         'expires_at',
         'tc_accepted_at',
+        'tc_version',
     ];
 
     /**

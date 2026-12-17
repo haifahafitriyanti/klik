@@ -25,7 +25,8 @@ use Illuminate\Support\Facades\DB;
 class ModerationService
 {
     public function __construct(
-        protected NotificationService $notificationService
+        protected NotificationService $notificationService,
+        protected ?AppealConfigService $appealConfigService = null
     ) {}
 
     /**
@@ -496,6 +497,15 @@ class ModerationService
             ];
         }
 
+        $appealConfig = $this->appealConfigService ?? app(AppealConfigService::class);
+        if ($appealConfig->isEnabled() && $appealConfig->isDeadlinePassed($referenceNow, $openAction->response_deadline)) {
+            return [
+                'eligible' => false,
+                'reason' => 'Tenggat waktu banding telah berakhir sehingga pemulihan langsung tidak lagi diizinkan.',
+                'action' => null,
+            ];
+        }
+
         if ($expectedAction !== null) {
             $expectedActionId = $expectedAction instanceof ModerationAction
                 ? (int) $expectedAction->id
@@ -661,37 +671,21 @@ class ModerationService
                     $lockedOpenActions
                 );
 
-                // 6. Hitung durasi jeda aktual dalam detik dan geser expires_at tepat satu kali
-                /** @var Carbon $pausedAt */
-                $pausedAt = $lockedLapak->paused_at;
-                $pausedDurationSeconds = (int) $pausedAt->diffInSeconds($now, false);
-                $adjustedExpiresAt = $lockedLapak->expires_at->copy()->addSeconds($pausedDurationSeconds);
-
-                // 7. Pulihkan Lapak menjadi aktif, geser expires_at, kosongkan paused_at, pertahankan reminder_sent_at
-                $lockedLapak->update([
-                    'status' => 'aktif',
-                    'expires_at' => $adjustedExpiresAt,
-                    'paused_at' => null,
-                ]);
-
-                // 8. Pulihkan Listing menjadi aktif kembali
-                $lockedListing->update([
-                    'status' => 'aktif',
-                ]);
-
-                // 9. Catat penyelesaian moderasi tanpa menimpa admin_id pelaku hide maupun alasan asli
-                $openAction->update([
-                    'status' => 'pulih',
-                    'resolved_at' => $now,
-                    'resolved_by' => $freshAdmin->id,
-                ]);
+                // 6–9. Jalankan primitive pemulihan atomik bersama (dipakai direct restore & accept banding)
+                $adjustedExpiresAt = $this->restoreLockedResources(
+                    $lockedLapak,
+                    $lockedListing,
+                    $openAction,
+                    $freshAdmin,
+                    $now
+                );
 
                 // 10. Buat tepat satu notifikasi pemulihan memakai expires_at final backend dalam transaksi & koneksi DB yang sama (FR-70)
                 $this->notificationService->create(
                     $lockedLapak->user_id,
                     NotificationService::TYPE_LISTING_RESTORED,
                     $lockedListing->id,
-                    $this->buildRestoreNotificationMessage($lockedListing, $lockedLapak->expires_at)
+                    $this->buildRestoreNotificationMessage($lockedListing, $adjustedExpiresAt)
                 );
 
                 return $openAction->fresh() ?? $openAction;
@@ -703,6 +697,63 @@ class ModerationService
 
             throw $e;
         }
+    }
+
+    /**
+     * Primitive pemulihan atomik bersama untuk direct restore (FR-59) dan penerimaan banding (FR-54).
+     * Wajib dipanggil di dalam transaksi dengan row lock kanonik Lapak -> Listing -> ModerationAction.
+     * Menggeser expires_at tepat satu kali sebesar durasi jeda aktual dalam detik dan mempertahankan reminder_sent_at.
+     */
+    public function restoreLockedResources(
+        Lapak $lockedLapak,
+        Listing $lockedListing,
+        ModerationAction $openAction,
+        User $admin,
+        Carbon $now
+    ): CarbonInterface {
+        if ($lockedLapak->paused_at === null) {
+            throw new DomainException('Waktu jeda (paused_at) tidak tersedia pada lapak yang sedang jeda.');
+        }
+
+        if ($lockedLapak->paused_at->greaterThan($now)) {
+            throw new DomainException('Waktu jeda (paused_at) tidak konsisten karena berada di masa depan.');
+        }
+
+        if ($lockedLapak->paused_at->greaterThanOrEqualTo($lockedLapak->expires_at)) {
+            throw new DomainException('Data jeda tidak konsisten karena paused_at mencapai atau melewati expires_at asli.');
+        }
+
+        $hasOtherActiveListing = Listing::query()
+            ->where('lapak_id', $lockedLapak->id)
+            ->where('status', 'aktif')
+            ->where('id', '!=', $lockedListing->id)
+            ->lockForUpdate()
+            ->exists();
+
+        if ($hasOtherActiveListing) {
+            throw new DomainException('Lapak ini sudah memiliki listing aktif lain sehingga pemulihan ditolak.');
+        }
+
+        $pausedDurationSeconds = (int) $lockedLapak->paused_at->diffInSeconds($now, false);
+        $adjustedExpiresAt = $lockedLapak->expires_at->copy()->addSeconds($pausedDurationSeconds);
+
+        $lockedLapak->update([
+            'status' => 'aktif',
+            'expires_at' => $adjustedExpiresAt,
+            'paused_at' => null,
+        ]);
+
+        $lockedListing->update([
+            'status' => 'aktif',
+        ]);
+
+        $openAction->update([
+            'status' => 'pulih',
+            'resolved_at' => $now,
+            'resolved_by' => $admin->id,
+        ]);
+
+        return $adjustedExpiresAt;
     }
 
     /**

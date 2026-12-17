@@ -6,6 +6,7 @@ import {
     Menu,
     Package,
     Receipt,
+    Scale,
     ShieldAlert,
     ShieldCheck,
     Tags,
@@ -14,6 +15,7 @@ import {
 import { ref } from 'vue';
 import { dashboard as sellerDashboard } from '@/routes';
 import { dashboard as adminDashboard } from '@/routes/admin';
+import { index as appealsIndex } from '@/routes/admin/appeals';
 import { index as categoriesBrandsIndex } from '@/routes/admin/categories_brands';
 import { index as moderationIndex } from '@/routes/admin/moderation';
 import { index as plansIndex } from '@/routes/admin/plans';
@@ -23,6 +25,7 @@ import { index as transactionsIndex } from '@/routes/admin/transactions';
 export type AdminActivePage =
     | 'dashboard'
     | 'moderation'
+    | 'appeals'
     | 'reports'
     | 'transactions'
     | 'plans'
@@ -112,6 +115,15 @@ const navItemClass = (isActive: boolean) =>
                     >
                         <ShieldAlert class="h-4 w-4 shrink-0" />
                         <span>Moderasi Listing</span>
+                    </Link>
+
+                    <Link
+                        :href="appealsIndex.url()"
+                        :class="navItemClass(activePage === 'appeals')"
+                        @click="closeMobile"
+                    >
+                        <Scale class="h-4 w-4 shrink-0" />
+                        <span>Banding Listing</span>
                     </Link>
 
                     <Link

@@ -20,6 +20,13 @@ class AppealConfigService
 
     public const int MAX_ATTEMPTS = 3;
 
+    public const string CURRENT_TC_VERSION = 'v2-appeal-closure';
+
+    public function hasAdequateTcVersion(?string $tcVersion): bool
+    {
+        return $tcVersion === self::CURRENT_TC_VERSION;
+    }
+
     public function isEnabled(): bool
     {
         return (bool) config('klik.appeal.enabled', false);

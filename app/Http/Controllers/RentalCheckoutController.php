@@ -7,6 +7,7 @@ use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Plan;
 use App\Models\Transaction;
+use App\Services\AppealConfigService;
 use App\Services\MidtransService;
 use App\Services\PaymentActivationService;
 use App\Services\PlanPricingService;
@@ -143,6 +144,8 @@ class RentalCheckoutController extends Controller
                     'form_payload' => $formPayload,
                     'expires_at' => now()->addMinutes($expiryMinutes),
                     'tc_accepted_at' => now(),
+                    'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
+                    'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
                     'perlu_tinjauan' => false,
                 ]);
             });

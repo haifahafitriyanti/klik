@@ -18,6 +18,7 @@ use Illuminate\Support\Carbon;
  * @property int $harga_saat_beli
  * @property int $durasi_hari
  * @property Carbon $tc_accepted_at
+ * @property string|null $tc_version
  * @property Carbon $started_at
  * @property Carbon $expires_at
  * @property Carbon|null $paused_at
@@ -40,6 +41,7 @@ class Lapak extends Model
         'harga_saat_beli',
         'durasi_hari',
         'tc_accepted_at',
+        'tc_version',
         'started_at',
         'expires_at',
         'paused_at',

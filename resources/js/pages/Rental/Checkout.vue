@@ -747,7 +747,7 @@ const submitCheckout = () => {
 
                         <div class="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200 leading-relaxed mb-6">
                             <strong class="font-bold text-white block mb-1">Perhatian Khusus Kebijakan Moderasi:</strong>
-                            Sesuai ketentuan PRD FR-27, Anda memahami bahwa <strong>sisa masa sewa lapak akan hangus dan tidak dapat dikembalikan (tanpa pengembalian dana)</strong> apabila lapak ditutup secara permanen oleh administrator akibat pelanggaran ketentuan yang tidak diperbaiki setelah batas banding terlewati.
+                            Sesuai ketentuan PRD FR-27, Anda memahami bahwa <strong>sisa masa sewa lapak akan hangus dan tidak dapat dikembalikan (tanpa pengembalian dana)</strong> apabila lapak ditutup secara permanen oleh administrator akibat pelanggaran ketentuan yang tidak diperbaiki setelah batas waktu pengajuan banding terlewati maupun setelah pengajuan banding ketiga ditolak.
                         </div>
 
                         <ul class="text-xs text-[#A4AEBB] space-y-2 mb-6 list-disc list-inside">
