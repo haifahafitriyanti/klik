@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\ModerationReason;
 use App\Http\Requests\ReplaceLaptopRequest;
 use App\Http\Requests\UpdateListingRequest;
+use App\Models\Appeal;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Lapak;
@@ -13,6 +14,8 @@ use App\Models\ListingPhoto;
 use App\Models\ModerationAction;
 use App\Models\User;
 use App\Policies\ListingPolicy;
+use App\Services\AppealConfigService;
+use App\Services\AppealService;
 use App\Services\ModerationService;
 use Carbon\CarbonInterface;
 use DomainException;
@@ -39,7 +42,7 @@ class SellerDashboardController extends Controller
      * Memisahkan listing aktif, listing tersembunyi pada lapak jeda (beserta alasan moderasi & sisa sewa beku),
      * dan riwayat listing (terjual/kedaluwarsa) tanpa N+1 query atau kebocoran data internal.
      */
-    public function index(Request $request): Response
+    public function index(Request $request, AppealConfigService $appealConfig, AppealService $appealService): Response
     {
         /** @var User $user */
         $user = $request->user();
@@ -64,8 +67,26 @@ class SellerDashboardController extends Controller
                                 'kode_alasan',
                                 'alasan',
                                 'hidden_at',
+                                'response_deadline',
                                 'status',
+                                'resolved_at',
                             ])
+                                ->with([
+                                    'appeals' => function ($appealQuery): void {
+                                        $appealQuery->select([
+                                            'id',
+                                            'moderation_action_id',
+                                            'nomor_banding',
+                                            'alasan',
+                                            'bukti_path',
+                                            'submitted_at',
+                                            'status',
+                                            'catatan_admin',
+                                            'decided_at',
+                                            'batas_banding_berikutnya',
+                                        ])->orderBy('nomor_banding');
+                                    },
+                                ])
                                 ->whereIn('status', ModerationService::OPEN_ACTION_STATUSES)
                                 ->orderByDesc('id');
                         },
@@ -76,7 +97,7 @@ class SellerDashboardController extends Controller
             ])
             ->latest('id')
             ->get()
-            ->map(function (Lapak $lapak) use ($policy, $now, $isSellerEligible): array {
+            ->map(function (Lapak $lapak) use ($user, $policy, $now, $isSellerEligible, $appealConfig, $appealService): array {
                 $isPaused = $lapak->status === 'jeda';
                 $hasValidPause = $isPaused
                     && $lapak->paused_at !== null
@@ -158,7 +179,17 @@ class SellerDashboardController extends Controller
                         ? $this->transformListing($activeListing, $lapak, $policy, $now, $isSellerEligible)
                         : null,
                     'hidden_listing' => $hiddenListing
-                        ? $this->transformListing($hiddenListing, $lapak, $policy, $now, $isSellerEligible, includeModeration: true)
+                        ? $this->transformListing(
+                            $hiddenListing,
+                            $lapak,
+                            $policy,
+                            $now,
+                            $isSellerEligible,
+                            includeModeration: true,
+                            viewer: $user,
+                            appealConfig: $appealConfig,
+                            appealService: $appealService
+                        )
                         : null,
                     'history_listings' => $historyListings->map(
                         fn (Listing $l): array => $this->transformListing($l, $lapak, $policy, $now, $isSellerEligible)
@@ -634,7 +665,10 @@ class SellerDashboardController extends Controller
         ListingPolicy $policy,
         Carbon $now,
         bool $isSellerEligible,
-        bool $includeModeration = false
+        bool $includeModeration = false,
+        ?User $viewer = null,
+        ?AppealConfigService $appealConfig = null,
+        ?AppealService $appealService = null
     ): array {
         $canEdit = $isSellerEligible && $policy->isEditableState($listing, $lapak, $now);
         $canMarkSold = $isSellerEligible
@@ -692,8 +726,38 @@ class SellerDashboardController extends Controller
                 /** @var ModerationAction $openAction */
                 $openAction = $openActions->first();
                 $reasonEnum = ModerationReason::tryFrom((string) $openAction->kode_alasan);
+                $isAppealFeatureEnabled = $appealConfig instanceof AppealConfigService && $appealConfig->isEnabled();
+                $appeals = $openAction->appeals;
+                $hasPendingAppeal = $appeals->contains(fn (Appeal $appeal): bool => $appeal->isMenunggu());
+                $maxAttempts = $appealConfig instanceof AppealConfigService
+                    ? $appealConfig->maxAttempts()
+                    : AppealConfigService::MAX_ATTEMPTS;
+                $usedAttempts = $appeals->count();
+                $remainingAttempts = max(0, $maxAttempts - $usedAttempts);
+
+                $appealEligibility = ($isAppealFeatureEnabled && $appealService instanceof AppealService)
+                    ? $appealService->evaluateSubmitEligibility(
+                        $viewer,
+                        $listing,
+                        $openAction,
+                        $lapak,
+                        $now,
+                        $openActions,
+                        $appeals
+                    )
+                    : [
+                        'eligible' => false,
+                        'reason' => null,
+                        'action' => null,
+                        'next_nomor' => null,
+                    ];
+
+                $showDeadline = $isAppealFeatureEnabled
+                    && $openAction->status === 'menunggu'
+                    && ! $hasPendingAppeal;
 
                 $data['moderation'] = [
+                    'id' => $openAction->id,
                     'has_valid_open_action' => true,
                     'kode_alasan' => $openAction->kode_alasan,
                     'label_alasan' => $reasonEnum?->label(),
@@ -701,10 +765,43 @@ class SellerDashboardController extends Controller
                     'hidden_at' => $openAction->hidden_at->toISOString(),
                     'hidden_at_formatted' => $this->formatModerationTimestamp($openAction->hidden_at),
                     'status' => $openAction->status,
+                    'appeal' => [
+                        'feature_enabled' => $isAppealFeatureEnabled,
+                        'can_submit' => $appealEligibility['eligible'],
+                        'submit_blocked_reason' => $isAppealFeatureEnabled ? $appealEligibility['reason'] : null,
+                        'max_attempts' => $maxAttempts,
+                        'used_attempts' => $usedAttempts,
+                        'remaining_attempts' => $remainingAttempts,
+                        'next_nomor' => $appealEligibility['next_nomor'],
+                        'has_pending' => $hasPendingAppeal,
+                        'deadline' => $showDeadline ? $openAction->response_deadline->toISOString() : null,
+                        'deadline_formatted' => $showDeadline ? $this->formatModerationTimestamp($openAction->response_deadline) : null,
+                        'is_deadline_passed' => $isAppealFeatureEnabled && $appealConfig->isDeadlinePassed($now, $openAction->response_deadline),
+                        'history' => $isAppealFeatureEnabled
+                            ? $appeals->map(fn (Appeal $appeal): array => [
+                                'id' => $appeal->id,
+                                'nomor_banding' => $appeal->nomor_banding,
+                                'alasan' => $appeal->alasan,
+                                'status' => $appeal->status,
+                                'submitted_at' => $appeal->submitted_at->toISOString(),
+                                'submitted_at_formatted' => $this->formatModerationTimestamp($appeal->submitted_at),
+                                'catatan_admin' => $appeal->catatan_admin,
+                                'decided_at' => $appeal->decided_at?->toISOString(),
+                                'decided_at_formatted' => $appeal->decided_at !== null
+                                    ? $this->formatModerationTimestamp($appeal->decided_at)
+                                    : null,
+                                'has_bukti' => ! empty($appeal->bukti_path),
+                                'bukti_url' => ! empty($appeal->bukti_path)
+                                    ? route('appeals.evidence', $appeal)
+                                    : null,
+                            ])->values()
+                            : [],
+                    ],
                 ];
             } else {
                 // Fallback netral apabila tidak ada atau terdapat lebih dari satu tindakan terbuka yang ambigu
                 $data['moderation'] = [
+                    'id' => null,
                     'has_valid_open_action' => false,
                     'kode_alasan' => null,
                     'label_alasan' => null,
@@ -712,6 +809,7 @@ class SellerDashboardController extends Controller
                     'hidden_at' => null,
                     'hidden_at_formatted' => null,
                     'status' => null,
+                    'appeal' => null,
                 ];
             }
         }
