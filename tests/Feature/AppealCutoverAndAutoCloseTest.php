@@ -182,3 +182,33 @@ test('FR-83 menutup lapak yang melewati tenggat sah tanpa banding, mempertahanka
     $this->artisan('klik:proses-waktu')->assertSuccessful();
     expect(Notification::query()->where('user_id', $expired['owner']->id)->where('tipe', NotificationService::TYPE_LAPAK_CLOSED)->count())->toBe(1);
 });
+
+test('cutover dengan KLIK_APPEAL_CUTOVER_AT yang sudah lampau tetap memberikan tenggat penuh 72 jam sejak aktivasi aktual dan tidak menyebabkan penutupan retroaktif', function () {
+    $hiddenAt = Carbon::parse('2026-12-01 08:00:00');
+    $pastCutoverAt = Carbon::parse('2026-12-05 10:00:00'); // sudah 12 hari lampau
+    $actualRunAt = Carbon::parse('2026-12-17 14:00:00');
+    Carbon::setTestNow($actualRunAt);
+
+    config()->set('klik.appeal.enabled', true);
+    config()->set('klik.appeal.auto_close_enabled', true);
+    config()->set('klik.appeal.cutover_at', $pastCutoverAt->toDateTimeString());
+    config()->set('klik.appeal.deadline_hours', 72);
+
+    $scenario = createCutoverScenario($hiddenAt, AppealConfigService::CURRENT_TC_VERSION, null);
+
+    $this->artisan('klik:cutover-banding')->assertSuccessful();
+
+    $freshAction = $scenario['action']->fresh();
+    expect($freshAction->deadline_activated_at->toDateTimeString())->toBe('2026-12-17 14:00:00')
+        ->and($freshAction->response_deadline->toDateTimeString())->toBe('2026-12-20 14:00:00');
+
+    // Scheduler segera dijalankan setelah cutover -> TIDAK boleh menutup secara retroaktif
+    $this->artisan('klik:proses-waktu')->assertSuccessful();
+    expect($scenario['action']->fresh()->status)->toBe('menunggu')
+        ->and($scenario['lapak']->fresh()->status)->toBe('jeda');
+
+    // Rerun di waktu berbeda tidak mereset deadline
+    Carbon::setTestNow(Carbon::parse('2026-12-18 14:00:00'));
+    $this->artisan('klik:cutover-banding')->assertSuccessful();
+    expect($scenario['action']->fresh()->response_deadline->toDateTimeString())->toBe('2026-12-20 14:00:00');
+});

@@ -34,11 +34,13 @@ interface Props {
     brands: BrandItem[];
     selectedPlanId?: number;
     initialWeeks?: number;
+    tcVersion?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
     selectedPlanId: 1,
     initialWeeks: 4,
+    tcVersion: '',
 });
 
 const form = useForm({
@@ -60,6 +62,7 @@ const form = useForm({
     no_wa: '',
     photos: [] as File[],
     syarat_ketentuan: false,
+    tc_version: props.tcVersion,
 });
 
 const selectedPlan = computed(() => {
@@ -769,6 +772,9 @@ const submitCheckout = () => {
                         </label>
                         <div v-if="form.errors.syarat_ketentuan" class="mt-2 text-xs text-rose-400">
                             {{ form.errors.syarat_ketentuan }}
+                        </div>
+                        <div v-if="form.errors.tc_version" class="mt-2 text-xs text-rose-400">
+                            Syarat &amp; ketentuan telah diperbarui. Muat ulang halaman untuk menyetujui versi terbaru.
                         </div>
                     </div>
 

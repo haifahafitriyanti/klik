@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Models\Plan;
+use App\Services\AppealConfigService;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -53,8 +54,9 @@ class StoreCheckoutRequest extends FormRequest
             'photos' => ['required', 'array', 'min:1', 'max:5'],
             'photos.*' => ['required', 'image', 'mimes:jpeg,jpg,png,webp', 'max:2048'],
 
-            // Checkbox Syarat & Ketentuan Wajib (FR-27)
+            // Checkbox Syarat & Ketentuan Wajib (FR-27) + verifikasi versi T&C aktif (anti tab lama / manipulasi)
             'syarat_ketentuan' => ['accepted'],
+            'tc_version' => ['required', 'string', Rule::in([AppealConfigService::CURRENT_TC_VERSION])],
         ];
     }
 

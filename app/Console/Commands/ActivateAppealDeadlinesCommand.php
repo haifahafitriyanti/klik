@@ -48,7 +48,9 @@ class ActivateAppealDeadlinesCommand extends Command
         }
 
         $isDryRun = (bool) $this->option('dry-run');
-        $newDeadline = Carbon::instance($this->configService->calculateDeadline($cutoverAt));
+        $now = Carbon::now();
+        $effectiveActivatedAt = $cutoverAt->greaterThan($now) ? $cutoverAt : $now;
+        $newDeadline = Carbon::instance($this->configService->calculateDeadline($effectiveActivatedAt));
 
         $candidateQuery = ModerationAction::query()
             ->where('status', 'menunggu')
@@ -78,9 +80,9 @@ class ActivateAppealDeadlinesCommand extends Command
 
         $activatedCount = 0;
 
-        $candidateQuery->chunkById(100, function ($actions) use ($cutoverAt, $newDeadline, &$activatedCount): void {
+        $candidateQuery->chunkById(100, function ($actions) use ($cutoverAt, $effectiveActivatedAt, $newDeadline, &$activatedCount): void {
             foreach ($actions as $action) {
-                DB::transaction(function () use ($action, $cutoverAt, $newDeadline, &$activatedCount): void {
+                DB::transaction(function () use ($action, $cutoverAt, $effectiveActivatedAt, $newDeadline, &$activatedCount): void {
                     $listingId = $action->listing_id;
                     $lapakId = Listing::query()->whereKey($listingId)->value('lapak_id');
                     if ($lapakId === null) {
@@ -126,7 +128,7 @@ class ActivateAppealDeadlinesCommand extends Command
                     // Hanya perbarui response_deadline dan deadline_activated_at; jangan sentuh hidden_at, paused_at, expires_at
                     $lockedAction->update([
                         'response_deadline' => $newDeadline,
-                        'deadline_activated_at' => $cutoverAt,
+                        'deadline_activated_at' => $effectiveActivatedAt,
                     ]);
 
                     $activatedCount++;

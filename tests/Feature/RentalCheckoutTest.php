@@ -8,6 +8,7 @@ use App\Models\ListingPhoto;
 use App\Models\Plan;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\AppealConfigService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 
@@ -95,6 +96,8 @@ test('checkout paket 3 bulan berhasil membuat transaksi pending dengan order_id 
         'no_wa' => '081234567890',
         'photos' => [$photo],
         'syarat_ketentuan' => true,
+        'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
+        'tc_version' => \App\Services\AppealConfigService::CURRENT_TC_VERSION,
     ];
 
     $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
@@ -144,6 +147,8 @@ test('checkout paket custom 4 minggu berhasil menghitung durasi 28 hari dan harg
         'no_wa' => '082198765432',
         'photos' => [$photo],
         'syarat_ketentuan' => true,
+        'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
+        'tc_version' => \App\Services\AppealConfigService::CURRENT_TC_VERSION,
     ];
 
     $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
@@ -186,6 +191,8 @@ test('manipulasi harga atau durasi dari klien tidak berpengaruh pada transaksi y
         'no_wa' => '081234567890',
         'photos' => [$photo],
         'syarat_ketentuan' => true,
+        'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
+        'tc_version' => \App\Services\AppealConfigService::CURRENT_TC_VERSION,
     ];
 
     $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
@@ -219,6 +226,8 @@ test('paket custom dengan minggu bernilai 0 ditolak oleh validasi server', funct
         'no_wa' => '081234567890',
         'photos' => [$photo],
         'syarat_ketentuan' => true,
+        'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
+        'tc_version' => \App\Services\AppealConfigService::CURRENT_TC_VERSION,
     ];
 
     $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
@@ -248,6 +257,8 @@ test('paket custom dengan minggu bernilai 53 ditolak oleh validasi server', func
         'no_wa' => '081234567890',
         'photos' => [$photo],
         'syarat_ketentuan' => true,
+        'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
+        'tc_version' => \App\Services\AppealConfigService::CURRENT_TC_VERSION,
     ];
 
     $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
@@ -305,6 +316,8 @@ test('checkout dengan berkas bukan gambar atau foto melebihi 2MB ditolak validas
         'no_wa' => '081234567890',
         'photos' => [$pdfFile, $hugePhoto],
         'syarat_ketentuan' => true,
+        'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
+        'tc_version' => \App\Services\AppealConfigService::CURRENT_TC_VERSION,
     ];
 
     $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
@@ -341,6 +354,8 @@ test('checkout dengan paket nonaktif ditolak dan tidak membuat transaksi maupun 
         'no_wa' => '081234567890',
         'photos' => [$photo],
         'syarat_ketentuan' => true,
+        'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
+        'tc_version' => \App\Services\AppealConfigService::CURRENT_TC_VERSION,
     ];
 
     $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
@@ -370,6 +385,8 @@ test('checkout dengan plan_id tidak ditemukan ditolak dan tidak membuat transaks
         'no_wa' => '081234567890',
         'photos' => [$photo],
         'syarat_ketentuan' => true,
+        'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
+        'tc_version' => \App\Services\AppealConfigService::CURRENT_TC_VERSION,
     ];
 
     $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
@@ -411,6 +428,8 @@ test('manipulasi plan_id melalui HTTP request ke paket custom nonaktif atau nila
         'no_wa' => '081234567890',
         'photos' => [$photo],
         'syarat_ketentuan' => true,
+        'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
+        'tc_version' => \App\Services\AppealConfigService::CURRENT_TC_VERSION,
     ];
 
     $response = $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload);
@@ -443,6 +462,8 @@ test('transaksi existing tidak berubah ketika paket dinonaktifkan setelah pembel
         'no_wa' => '081234567890',
         'photos' => [$photo],
         'syarat_ketentuan' => true,
+        'tc_version' => AppealConfigService::CURRENT_TC_VERSION,
+        'tc_version' => \App\Services\AppealConfigService::CURRENT_TC_VERSION,
     ];
 
     $this->actingAs($this->approvedUser)->post(route('rental.checkout'), $payload)->assertRedirect();
