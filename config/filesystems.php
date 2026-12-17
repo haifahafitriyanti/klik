@@ -47,6 +47,15 @@ return [
             'report' => false,
         ],
 
+        'appeals' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/appeals'),
+            'visibility' => 'private',
+            'serve' => false,
+            'throw' => false,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

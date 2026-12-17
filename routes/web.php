@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AdminManagementController;
 use App\Http\Controllers\Admin\AdminModerationController;
 use App\Http\Controllers\Admin\AdminReportController;
 use App\Http\Controllers\Admin\VerificationController;
+use App\Http\Controllers\AppealController;
 use App\Http\Controllers\Auth\VerificationStatusController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\HomeController;
@@ -34,6 +35,9 @@ Route::middleware(['auth', 'approved'])->group(function () {
     Route::put('listings/{listing}', [SellerDashboardController::class, 'updateListing'])->name('seller.listings.update');
     Route::post('listings/{listing}/terjual', [SellerDashboardController::class, 'markAsSold'])->name('seller.listings.sold');
     Route::post('listings/{listing}/ganti-laptop', [SellerDashboardController::class, 'replaceLaptop'])->name('seller.listings.replace');
+    Route::post('listings/{listing}/banding', [AppealController::class, 'store'])
+        ->name('seller.listings.appeals.store')
+        ->whereNumber('listing');
 
     Route::get('sewa-lapak', [RentalCheckoutController::class, 'create'])->name('rental.create');
     Route::post('sewa-lapak/checkout', [RentalCheckoutController::class, 'store'])->name('rental.checkout');
@@ -49,6 +53,9 @@ Route::middleware(['auth'])->group(function () {
 
     Route::get('verifikasi/status', [VerificationStatusController::class, 'show'])->name('verification.status');
     Route::post('verifikasi/ktm', [VerificationStatusController::class, 'uploadKtm'])->name('verification.ktm.upload');
+    Route::get('banding/{appeal}/bukti', [AppealController::class, 'evidence'])
+        ->name('appeals.evidence')
+        ->whereNumber('appeal');
 });
 
 Route::prefix('admin')->middleware(['auth', 'admin'])->group(function () {

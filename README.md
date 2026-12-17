@@ -1,6 +1,6 @@
 <div align="center">
 
-# KLiK — Marketplace Laptop Bekas Internal Kampus
+# KLiK - Marketplace Laptop Bekas Internal Kampus
 
 **Platform jual-beli laptop bekas terstruktur khusus mahasiswa Politeknik Negeri Padang (PNP) dengan verifikasi NIM & KTM, sistem sewa lapak prabayar via Midtrans, dan transaksi COD di lingkungan kampus.**
 
