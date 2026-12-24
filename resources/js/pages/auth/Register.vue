@@ -5,6 +5,7 @@ import AuthShowcasePanel from '@/components/AuthShowcasePanel.vue';
 import InputError from '@/components/InputError.vue';
 import PasswordInput from '@/components/PasswordInput.vue';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
@@ -267,23 +268,22 @@ const agreeKtm = ref(false);
                         </div>
 
                         <!-- 6. Persetujuan KTM -->
-                        <label
+                        <Label
                             for="agree_ktm"
-                            class="flex cursor-pointer items-center gap-2.5 text-xs text-[#9CA3AF]"
+                            class="inline-flex cursor-pointer items-center gap-2.5 text-xs font-normal text-[#9CA3AF]"
                         >
-                            <input
+                            <Checkbox
                                 id="agree_ktm"
                                 v-model="agreeKtm"
-                                type="checkbox"
                                 required
                                 :tabindex="7"
-                                class="h-4 w-4 rounded border-[#3B4252] bg-[#181D26] accent-[#68E39A] focus:ring-[#68E39A]"
+                                class="border-[#3B4252] bg-[#181D26] data-[state=checked]:border-[#71E8AD] data-[state=checked]:bg-[#71E8AD] data-[state=checked]:text-[#0B0F14]"
                             />
                             <span>
                                 Saya menyetujui penggunaan KTM untuk keperluan
                                 verifikasi akun.
                             </span>
-                        </label>
+                        </Label>
 
                         <!-- 7. Tombol Submit -->
                         <Button

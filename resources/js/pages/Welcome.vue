@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { Head, Link, usePage } from '@inertiajs/vue3';
+import { Search } from '@lucide/vue';
 import CategoryCard from '@/components/marketplace/CategoryCard.vue';
 import EmptyListingsState from '@/components/marketplace/EmptyListingsState.vue';
 import ListingCard from '@/components/marketplace/ListingCard.vue';
@@ -11,6 +12,111 @@ import { dashboard as adminDashboard } from '@/routes/admin';
 import { status as verificationStatus } from '@/routes/verification';
 import { index as catalogRoute } from '@/routes/catalog';
 import type { MarketplaceCategory, MarketplaceListing } from '@/types';
+
+const heroSlides = [
+    { src: '/images/hero-laptop-1.png', alt: 'Laptop Gaming ASUS ROG di KLiK' },
+    { src: '/images/hero-laptop-2.png', alt: 'Laptop Produktivitas di KLiK' },
+    { src: '/images/hero-laptop-3.png', alt: 'Laptop Mahasiswa PNP di KLiK' },
+    { src: '/images/hero-laptop-4.png', alt: 'Laptop Siap Pakai di KLiK' },
+];
+
+const activeSlide = ref(0);
+const carouselRef = ref<HTMLElement | null>(null);
+const isCarouselPaused = ref(false);
+const isCarouselVisible = ref(true);
+const prefersReducedMotion = ref(false);
+let autoplayTimer: ReturnType<typeof setInterval> | null = null;
+let intersectionObserver: IntersectionObserver | null = null;
+
+const stopAutoplay = () => {
+    if (autoplayTimer) {
+        clearInterval(autoplayTimer);
+        autoplayTimer = null;
+    }
+};
+
+const startAutoplay = () => {
+    stopAutoplay();
+    if (
+        prefersReducedMotion.value ||
+        isCarouselPaused.value ||
+        !isCarouselVisible.value ||
+        (typeof document !== 'undefined' && document.hidden)
+    ) {
+        return;
+    }
+    autoplayTimer = setInterval(() => {
+        activeSlide.value = (activeSlide.value + 1) % heroSlides.length;
+    }, 5000);
+};
+
+const goToSlide = (index: number) => {
+    activeSlide.value = index;
+    startAutoplay();
+};
+
+const handleCarouselKeydown = (e: KeyboardEvent) => {
+    if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        goToSlide((activeSlide.value + 1) % heroSlides.length);
+    } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goToSlide(
+            (activeSlide.value - 1 + heroSlides.length) % heroSlides.length,
+        );
+    }
+};
+
+const handleVisibilityChange = () => {
+    if (document.hidden) {
+        stopAutoplay();
+    } else {
+        startAutoplay();
+    }
+};
+
+onMounted(() => {
+    if (typeof window === 'undefined') {
+        return;
+    }
+
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    prefersReducedMotion.value = mq.matches;
+    mq.addEventListener?.('change', (e) => {
+        prefersReducedMotion.value = e.matches;
+        if (e.matches) {
+            stopAutoplay();
+        } else {
+            startAutoplay();
+        }
+    });
+
+    if (carouselRef.value && 'IntersectionObserver' in window) {
+        intersectionObserver = new IntersectionObserver(
+            (entries) => {
+                isCarouselVisible.value = entries[0]?.isIntersecting ?? true;
+                if (isCarouselVisible.value) {
+                    startAutoplay();
+                } else {
+                    stopAutoplay();
+                }
+            },
+            { threshold: 0.2 },
+        );
+        intersectionObserver.observe(carouselRef.value);
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    startAutoplay();
+});
+
+onUnmounted(() => {
+    stopAutoplay();
+    intersectionObserver?.disconnect();
+    if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
+});
 
 interface Props {
     categories: MarketplaceCategory[];
@@ -106,57 +212,69 @@ const faqs = [
         <MarketplaceNavbar />
 
         <main class="grow">
-            <!-- 2. Hero Section: Seamless Dark Tech Canvas (Melebur Halus ke Section Berikutnya) -->
+            <!-- 2. Hero Section: Desain Figma 55:45 Split dengan Carousel Laptop -->
             <section
                 id="beranda"
-                class="relative overflow-hidden bg-[#060A12] py-16 sm:py-24 lg:py-28"
+                class="relative flex min-h-[calc(100vh-5rem)] items-center overflow-hidden bg-[#060A12] py-12 font-['Plus_Jakarta_Sans',sans-serif] sm:py-16 lg:py-12"
             >
-                <!-- Background Image: Interior Teknologi Bernuansa Sci-Fi -->
+                <!-- Background Image -->
                 <div
-                    class="absolute inset-0 z-0 bg-cover bg-center bg-no-repeat opacity-90"
+                    class="absolute inset-0 z-0 bg-cover bg-center bg-no-repeat"
                     style="background-image: url('/images/hero-background.png');"
                 />
 
-                <!-- Atmospheric Dark Gradient Overlays (Multi-stop Fade Menuju #060A12) -->
-                <div class="absolute inset-0 z-0 bg-gradient-to-r from-[#060A12]/90 via-[#060A12]/60 to-[#060A12]/20" />
-                <div class="absolute inset-x-0 bottom-0 z-0 h-48 bg-gradient-to-t from-[#060A12] via-[#060A12]/80 to-transparent" />
+                <!-- Linear Gradient Overlay Gelap dari Kiri ke Kanan -->
+                <div
+                    class="absolute inset-0 z-0 bg-gradient-to-r from-[#060A12]/90 via-[#060A12]/55 to-[#060A12]/15"
+                />
+                <div
+                    class="absolute inset-x-0 bottom-0 z-0 h-28 bg-gradient-to-t from-[#060A12] to-transparent"
+                />
 
-                <div class="relative z-10 mx-auto w-full max-w-[1600px] px-6 sm:px-8 lg:px-12 xl:px-16">
-                    <div class="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-8">
-                        <!-- Hero Left Content -->
-                        <div class="lg:col-span-7">
-                            <div class="inline-flex items-center gap-2 rounded-full border border-[#00EFA5]/30 bg-[#00EFA5]/10 px-3.5 py-1 text-xs font-bold text-[#00EFA5] backdrop-blur-md mb-4">
-                                <span class="h-2 w-2 rounded-full bg-[#00EFA5] animate-pulse" />
-                                Eksklusif Mahasiswa &amp; Alumni PNP
-                            </div>
-
-                            <h1 class="text-4xl font-black tracking-tight text-white sm:text-5xl lg:text-6xl leading-[1.08]">
+                <div
+                    class="relative z-10 mx-auto w-full max-w-[1440px] px-6 sm:px-8 lg:px-12 xl:px-16"
+                >
+                    <div
+                        class="grid grid-cols-1 items-center gap-10 lg:grid-cols-[55fr_45fr] lg:gap-8"
+                    >
+                        <!-- Sisi Kiri (55%): Headline, Subheadline, Deskripsi, & CTA -->
+                        <div class="max-w-[660px]">
+                            <h1
+                                class="font-['Poppins',sans-serif] text-4xl leading-[1.12] font-bold tracking-tight text-white sm:text-5xl lg:text-[52px] xl:text-[60px]"
+                            >
                                 Marketplace Laptop
-                                <span class="block text-white">Terpercaya</span>
-                                <span
-                                    class="mt-2.5 block text-2xl sm:text-3xl lg:text-4xl font-extrabold"
-                                    style="background: linear-gradient(95deg, #ffffff 0%, #67fce2 38%, #dfad33 68%, #f48b08 94%); -webkit-background-clip: text; -webkit-text-fill-color: transparent;"
-                                >
-                                    Jual Cepat, Beli Aman, Sewa Lapak Mudah
-                                </span>
+                                <span class="block">Terpercaya</span>
                             </h1>
 
-                            <p class="mt-5 text-sm sm:text-base leading-relaxed text-[#A4AEBB] max-w-2xl drop-shadow-sm">
-                                Platform laptop bekas khusus sivitas akademika Politeknik Negeri Padang. Penjual dapat menyewa lapak digital untuk menjangkau pembeli, pembeli langsung terhubung via WhatsApp tanpa perantara dan 0% potongan transaksi.
+                            <p
+                                class="mt-4 font-['Poppins',sans-serif] text-xl leading-snug font-semibold sm:text-2xl lg:text-[26px] xl:text-[30px]"
+                                style="background: linear-gradient(90deg, #FFFFFF 0%, #FFFFFF 22%, #71E8AD 48%, #71E8AD 68%, #D99B38 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent;"
+                            >
+                                Jual Cepat, Beli Aman, Sewa Lapak Mudah
                             </p>
 
-                            <!-- Dual Pill CTA Buttons (Palet Neon Mint & Oranye Hangat) -->
+                            <p
+                                class="mt-5 max-w-[540px] text-sm leading-relaxed text-[#D1D5DB] sm:text-base"
+                            >
+                                Marketplace laptop untuk mahasiswa dan alumni
+                                PNP. Temukan laptop sesuai kebutuhan, sewa lapak
+                                digital, dan terhubung langsung dengan penjual
+                                melalui WhatsApp tanpa potongan transaksi.
+                            </p>
+
+                            <!-- Tombol CTA -->
                             <div class="mt-8 flex flex-wrap items-center gap-4">
                                 <template v-if="!isAuthenticated">
                                     <Link
                                         :href="catalogRoute()"
-                                        class="inline-flex items-center justify-center rounded-full bg-gradient-to-r from-[#0ff0c6] to-[#31d59c] px-8 py-3.5 text-sm font-extrabold text-[#04120e] shadow-[0_0_25px_rgba(15,240,198,0.35)] transition-all hover:scale-105 hover:brightness-110"
+                                        class="inline-flex items-center justify-center gap-2.5 rounded-full bg-[#71E8AD] px-7 py-3.5 text-sm font-semibold text-[#0B0F14] transition-colors hover:bg-[#5FD99D]"
                                     >
-                                        Explore Katalog
+                                        <Search class="h-4 w-4 stroke-[2.2]" />
+                                        <span>Explore Katalog</span>
                                     </Link>
                                     <a
                                         href="#sewa-lapak"
-                                        class="inline-flex items-center justify-center rounded-full border-2 border-[#ff5c00] bg-[#111212]/80 px-8 py-3.5 text-sm font-bold text-white shadow-[0_0_15px_rgba(255,92,0,0.2)] transition-all hover:bg-[#ff5c00]/20 hover:scale-105"
+                                        class="inline-flex items-center justify-center rounded-full border border-[#D96B27] bg-[#0B0F14]/80 px-7 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-[#D96B27]/15"
                                     >
                                         Sewa Lapak Sekarang
                                     </a>
@@ -165,13 +283,13 @@ const faqs = [
                                 <template v-else-if="isAdmin">
                                     <Link
                                         :href="adminDashboard()"
-                                        class="inline-flex items-center justify-center rounded-full bg-gradient-to-r from-[#0ff0c6] to-[#31d59c] px-8 py-3.5 text-sm font-extrabold text-[#04120e] shadow-[0_0_25px_rgba(15,240,198,0.35)] transition-all hover:scale-105"
+                                        class="inline-flex items-center justify-center rounded-full bg-[#71E8AD] px-7 py-3.5 text-sm font-semibold text-[#0B0F14] transition-colors hover:bg-[#5FD99D]"
                                     >
                                         Panel Admin
                                     </Link>
                                     <a
                                         href="#sewa-lapak"
-                                        class="inline-flex items-center justify-center rounded-full border-2 border-[#ff5c00] bg-[#111212]/80 px-8 py-3.5 text-sm font-bold text-white hover:bg-[#ff5c00]/20 transition-all hover:scale-105"
+                                        class="inline-flex items-center justify-center rounded-full border border-[#D96B27] bg-[#0B0F14]/80 px-7 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-[#D96B27]/15"
                                     >
                                         Lihat Paket Lapak
                                     </a>
@@ -180,13 +298,13 @@ const faqs = [
                                 <template v-else-if="isApprovedUser">
                                     <Link
                                         :href="dashboard()"
-                                        class="inline-flex items-center justify-center rounded-full bg-gradient-to-r from-[#0ff0c6] to-[#31d59c] px-8 py-3.5 text-sm font-extrabold text-[#04120e] shadow-[0_0_25px_rgba(15,240,198,0.35)] transition-all hover:scale-105"
+                                        class="inline-flex items-center justify-center rounded-full bg-[#71E8AD] px-7 py-3.5 text-sm font-semibold text-[#0B0F14] transition-colors hover:bg-[#5FD99D]"
                                     >
                                         Buka Lapak di Dashboard
                                     </Link>
                                     <a
                                         href="#sewa-lapak"
-                                        class="inline-flex items-center justify-center rounded-full border-2 border-[#ff5c00] bg-[#111212]/80 px-8 py-3.5 text-sm font-bold text-white hover:bg-[#ff5c00]/20 transition-all hover:scale-105"
+                                        class="inline-flex items-center justify-center rounded-full border border-[#D96B27] bg-[#0B0F14]/80 px-7 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-[#D96B27]/15"
                                     >
                                         Lihat Paket Lapak
                                     </a>
@@ -195,14 +313,22 @@ const faqs = [
                                 <template v-else>
                                     <Link
                                         :href="verificationStatus()"
-                                        class="inline-flex items-center justify-center rounded-full px-8 py-3.5 text-sm font-extrabold text-white shadow-lg transition-all hover:scale-105"
-                                        :class="isPendingUser ? 'bg-amber-600 hover:bg-amber-700' : 'bg-rose-600 hover:bg-rose-700'"
+                                        class="inline-flex items-center justify-center rounded-full px-7 py-3.5 text-sm font-semibold text-white transition-colors"
+                                        :class="
+                                            isPendingUser
+                                                ? 'bg-amber-600 hover:bg-amber-700'
+                                                : 'bg-rose-600 hover:bg-rose-700'
+                                        "
                                     >
-                                        {{ isPendingUser ? 'Cek Status Verifikasi' : 'Perbaiki Berkas KTM' }}
+                                        {{
+                                            isPendingUser
+                                                ? 'Cek Status Verifikasi'
+                                                : 'Perbaiki Berkas KTM'
+                                        }}
                                     </Link>
                                     <a
                                         href="#sewa-lapak"
-                                        class="inline-flex items-center justify-center rounded-full border-2 border-[#ff5c00] bg-[#111212]/80 px-8 py-3.5 text-sm font-bold text-white hover:bg-[#ff5c00]/20 transition-all hover:scale-105"
+                                        class="inline-flex items-center justify-center rounded-full border border-[#D96B27] bg-[#0B0F14]/80 px-7 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-[#D96B27]/15"
                                     >
                                         Lihat Paket Lapak
                                     </a>
@@ -210,23 +336,73 @@ const faqs = [
                             </div>
                         </div>
 
-                        <!-- Hero Right: 3D Gaming Laptop Showcase -->
-                        <div class="lg:col-span-5 relative flex flex-col items-center justify-center">
-                            <div class="relative w-full max-w-[580px] xl:max-w-[660px] transition-transform duration-700 hover:scale-[1.03]">
+                        <!-- Sisi Kanan (45%): Carousel Gambar Laptop -->
+                        <div
+                            ref="carouselRef"
+                            role="region"
+                            aria-roledescription="carousel"
+                            aria-label="Showcase Laptop KLiK"
+                            tabindex="0"
+                            class="flex flex-col items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-[#71E8AD]/60 rounded-2xl"
+                            @mouseenter="
+                                isCarouselPaused = true;
+                                stopAutoplay();
+                            "
+                            @mouseleave="
+                                isCarouselPaused = false;
+                                startAutoplay();
+                            "
+                            @focusin="
+                                isCarouselPaused = true;
+                                stopAutoplay();
+                            "
+                            @focusout="
+                                isCarouselPaused = false;
+                                startAutoplay();
+                            "
+                            @keydown="handleCarouselKeydown"
+                        >
+                            <!-- Fixed-size container mencegah layout shift -->
+                            <div
+                                class="relative h-[260px] w-full max-w-[540px] sm:h-[340px] lg:h-[390px] xl:h-[440px]"
+                            >
                                 <img
-                                    src="/images/hero-laptop.png"
-                                    alt="KLiK Laptop Marketplace Gaming Showcase"
-                                    class="w-full h-auto object-contain drop-shadow-[0_30px_50px_rgba(0,0,0,0.9)]"
-                                    loading="eager"
+                                    v-for="(slide, idx) in heroSlides"
+                                    :key="slide.src"
+                                    :src="slide.src"
+                                    :alt="slide.alt"
+                                    :aria-hidden="activeSlide !== idx"
+                                    class="absolute inset-0 h-full w-full object-contain drop-shadow-[0_28px_45px_rgba(0,0,0,0.75)] transition-opacity duration-500 motion-reduce:transition-none"
+                                    :class="
+                                        activeSlide === idx
+                                            ? 'opacity-100'
+                                            : 'pointer-events-none opacity-0'
+                                    "
+                                    :loading="idx === 0 ? 'eager' : 'lazy'"
                                 />
+                            </div>
 
-                                <!-- Carousel Indicator Dots (Sesuai Referensi Mockup) -->
-                                <div class="absolute -bottom-6 right-6 flex items-center gap-2">
-                                    <span class="h-2.5 w-2.5 rounded-full bg-white shadow-[0_0_10px_white]" />
-                                    <span class="h-2 w-2 rounded-full bg-white/40" />
-                                    <span class="h-2 w-2 rounded-full bg-white/20" />
-                                    <span class="h-2 w-2 rounded-full bg-white/20" />
-                                </div>
+                            <!-- Indikator Carousel -->
+                            <div
+                                class="mt-4 flex items-center justify-center gap-2.5"
+                                role="tablist"
+                                aria-label="Pilih gambar laptop"
+                            >
+                                <button
+                                    v-for="(slide, idx) in heroSlides"
+                                    :key="slide.src"
+                                    type="button"
+                                    role="tab"
+                                    :aria-selected="activeSlide === idx"
+                                    :aria-label="`Tampilkan laptop ${idx + 1}`"
+                                    class="h-2.5 cursor-pointer rounded-full transition-all duration-300 motion-reduce:transition-none"
+                                    :class="
+                                        activeSlide === idx
+                                            ? 'w-8 bg-[#71E8AD]'
+                                            : 'w-2.5 bg-white/40 hover:bg-white/70'
+                                    "
+                                    @click="goToSlide(idx)"
+                                />
                             </div>
                         </div>
                     </div>

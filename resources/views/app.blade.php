@@ -30,11 +30,30 @@
             }
         </style>
 
-        <link rel="icon" href="/favicon.ico" sizes="any">
-        <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-        <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+        <link rel="icon" type="image/png" href="/favicon-light.png?v=2" media="(prefers-color-scheme: light)">
+        <link rel="icon" type="image/png" href="/favicon-dark.png?v=2" media="(prefers-color-scheme: dark)">
+        <link rel="icon" type="image/png" href="/favicon.png?v=2" id="adaptive-favicon">
+        <link rel="apple-touch-icon" href="/favicon-light.png?v=2">
+        <script>
+            (function() {
+                const mq = window.matchMedia('(prefers-color-scheme: dark)');
+                const updateFavicon = (isDark) => {
+                    const link = document.getElementById('adaptive-favicon');
+                    if (link) {
+                        link.href = isDark ? '/favicon-dark.png?v=2' : '/favicon-light.png?v=2';
+                    }
+                };
+                updateFavicon(mq.matches);
+                if (typeof mq.addEventListener === 'function') {
+                    mq.addEventListener('change', (e) => updateFavicon(e.matches));
+                }
+            })();
+        </script>
 
         @fonts
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Poppins:wght@600;700;800&display=swap" rel="stylesheet">
 
         @vite(['resources/css/app.css', 'resources/js/app.ts', "resources/js/pages/{$page['component']}.vue"])
         <x-inertia::head>

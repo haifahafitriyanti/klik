@@ -46,33 +46,32 @@ const handleSewaLapakClick = (e: MouseEvent) => {
 </script>
 
 <template>
-    <header class="sticky top-0 z-50 w-full border-b border-white/5 bg-[#060A12]/80 backdrop-blur-md transition-colors">
-        <div class="mx-auto flex h-20 w-full max-w-[1600px] items-center justify-between px-6 sm:px-8 lg:px-12 xl:px-16">
-            <!-- Brand Logo (Sesuai Mockup KLiK) -->
-            <Link :href="'/'" class="group flex items-center gap-2.5" @click="closeMobileMenu">
-                <span class="text-3xl font-black tracking-tight text-white transition-transform group-hover:scale-105">
-                    KL<span class="text-[#00EFA5]">i</span>K
-                </span>
-                <span class="rounded bg-[#00EFA5]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#00EFA5] border border-[#00EFA5]/30">
-                    PNP
-                </span>
+    <header class="sticky top-0 z-50 w-full border-b border-white/5 bg-[#0A0E17]/90 font-['Plus_Jakarta_Sans',sans-serif] backdrop-blur-md transition-colors">
+        <div class="mx-auto flex h-20 w-full max-w-[1440px] items-center justify-between px-6 sm:px-8 lg:px-12 xl:px-16">
+            <!-- Brand Logo KLiK -->
+            <Link :href="'/'" class="inline-flex items-center focus-visible:outline-none" @click="closeMobileMenu">
+                <img
+                    src="/images/logo-klik.png"
+                    alt="KLiK"
+                    class="-ml-4 h-10 w-auto object-contain sm:h-11"
+                />
             </Link>
 
-            <!-- Desktop Nav Links (Fase 4.1 & 4.2) -->
-            <nav class="hidden md:flex items-center gap-8 text-base font-medium text-white/80">
-                <a href="/katalog" class="transition hover:text-[#00EFA5]">
-                    Katalog
-                </a>
-                <a href="/#kategori" class="transition hover:text-[#00EFA5]">
+            <!-- Desktop Nav Links -->
+            <nav class="hidden md:flex items-center gap-8 text-sm font-semibold text-white/90 lg:gap-10">
+                <a href="/#kategori" class="transition-colors hover:text-[#71E8AD]">
                     Kategori
                 </a>
-                <a href="/#sewa-lapak" class="transition hover:text-[#00EFA5]" @click="handleSewaLapakClick">
+                <a href="/katalog" class="transition-colors hover:text-[#71E8AD]">
+                    Katalog
+                </a>
+                <a href="/#sewa-lapak" class="transition-colors hover:text-[#71E8AD]" @click="handleSewaLapakClick">
                     Sewa Lapak
                 </a>
-                <a href="/#faq" class="transition hover:text-[#00EFA5]">
+                <a href="/#faq" class="transition-colors hover:text-[#71E8AD]">
                     FAQ
                 </a>
-                <a href="/#about-us" class="transition hover:text-[#00EFA5]">
+                <a href="/#about-us" class="transition-colors hover:text-[#71E8AD]">
                     About Us
                 </a>
             </nav>
@@ -101,13 +100,13 @@ const handleSewaLapakClick = (e: MouseEvent) => {
                 <template v-if="!user">
                     <Link
                         :href="login()"
-                        class="rounded-full px-5 py-2 text-sm font-semibold text-white/90 transition hover:text-[#00EFA5]"
+                        class="rounded-full px-4 py-2 text-sm font-semibold text-white/90 transition-colors hover:text-[#71E8AD]"
                     >
-                        Masuk (NIM)
+                        Masuk
                     </Link>
                     <Link
                         :href="register()"
-                        class="inline-flex items-center gap-1.5 rounded-full bg-[#00EFA5] px-5 py-2 text-sm font-bold text-[#0B101A] shadow-[0_0_15px_rgba(0,239,165,0.35)] transition hover:bg-[#00d694] hover:shadow-[0_0_20px_rgba(0,239,165,0.5)]"
+                        class="inline-flex items-center justify-center rounded-full bg-[#71E8AD] px-6 py-2.5 text-sm font-bold text-[#0B0F14] shadow-[0_0_22px_rgba(113,232,173,0.45)] transition-colors hover:bg-[#5FD99D]"
                     >
                         Daftar
                     </Link>
@@ -266,13 +265,13 @@ const handleSewaLapakClick = (e: MouseEvent) => {
 
                 <template v-if="!user">
                     <Link :href="login()" class="w-full" @click="closeMobileMenu">
-                        <button class="w-full rounded-full border border-white/20 bg-white/5 py-2.5 text-sm font-semibold text-white transition hover:text-[#00EFA5]">
-                            Masuk (NIM)
+                        <button class="w-full rounded-full border border-white/20 bg-white/5 py-2.5 text-sm font-semibold text-white transition hover:text-[#71E8AD]">
+                            Masuk
                         </button>
                     </Link>
                     <Link :href="register()" class="w-full" @click="closeMobileMenu">
-                        <button class="w-full rounded-full bg-[#00EFA5] py-2.5 text-sm font-bold text-[#0B101A] shadow-[0_0_15px_rgba(0,239,165,0.3)]">
-                            Daftar Mahasiswa
+                        <button class="w-full rounded-full bg-[#71E8AD] py-2.5 text-sm font-bold text-[#0B0F14] shadow-[0_0_15px_rgba(113,232,173,0.35)]">
+                            Daftar
                         </button>
                     </Link>
                 </template>
