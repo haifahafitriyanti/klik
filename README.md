@@ -88,58 +88,90 @@ Pendapatan platform KLiK berasal sepenuhnya dari **biaya sewa lapak prabayar**, 
 
 ### Landing Page
 
-![Landing Page KLiK](assets/screenshots/landing-page.png)
+<p align="center">
+  <img src="assets/screenshots/landing-page.png" alt="Landing Page KLiK" width="100%" />
+  <br>
+  <em>Halaman utama KLiK yang memperkenalkan marketplace laptop bekas internal Politeknik Negeri Padang.</em>
+</p>
 
-### Fitur Utama Aplikasi
+### Eksplorasi Katalog & Detail Produk
 
 <table>
   <tr>
-    <td width="50%">
-      <strong>Katalog Laptop & Filter</strong><br>
-      <img src="assets/screenshots/catalog.png" alt="Katalog Laptop KLiK" />
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/catalog.png" alt="Katalog Laptop KLiK" width="100%" />
+      <br>
+      <strong>Katalog Laptop & Filter</strong>
+      <br>
+      <sub>Pencarian dan filter terstruktur berdasarkan kategori, merek, kondisi, dan harga.</sub>
     </td>
-    <td width="50%">
-      <strong>Detail Spesifikasi Listing</strong><br>
-      <img src="assets/screenshots/listing-detail.png" alt="Detail Listing Laptop KLiK" />
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <strong>Pilihan Paket Sewa Lapak</strong><br>
-      <img src="assets/screenshots/rental-plans.png" alt="Paket Sewa Lapak KLiK" />
-    </td>
-    <td width="50%">
-      <strong>Checkout & Pembayaran Midtrans</strong><br>
-      <img src="assets/screenshots/rental-checkout.png" alt="Checkout Sewa Lapak KLiK" />
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <strong>Dashboard Penjual</strong><br>
-      <img src="assets/screenshots/seller-dashboard.png" alt="Dashboard Penjual KLiK" />
-    </td>
-    <td width="50%">
-      <strong>Panel Administrator</strong><br>
-      <img src="assets/screenshots/admin-dashboard.png" alt="Panel Administrator KLiK" />
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <strong>Halaman Login (NIM)</strong><br>
-      <img src="assets/screenshots/auth-login.png" alt="Halaman Login KLiK" />
-    </td>
-    <td width="50%">
-      <strong>Registrasi & Unggah KTM</strong><br>
-      <img src="assets/screenshots/auth-register.png" alt="Halaman Registrasi KLiK" />
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/listing-detail.png" alt="Detail Listing Laptop KLiK" width="100%" />
+      <br>
+      <strong>Detail Spesifikasi Listing</strong>
+      <br>
+      <sub>Galeri foto, spesifikasi baku laptop, status lapak, serta kontak WhatsApp terverifikasi.</sub>
     </td>
   </tr>
 </table>
 
-### Tampilan Responsive Mobile
+### Sewa Lapak & Manajemen Penjual
 
-Antarmuka KLiK dibangun menggunakan Tailwind CSS v4 dengan pendekatan responsive grid dan navigasi adaptif untuk layar perangkat seluler.
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/rental-plans.png" alt="Paket Sewa Lapak KLiK" width="100%" />
+      <br>
+      <strong>Pilihan Paket Sewa Lapak</strong>
+      <br>
+      <sub>Pilihan paket 3 Bulan, 5 Bulan, dan Custom mingguan dengan kalkulasi biaya otomatis.</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/rental-checkout.png" alt="Checkout Sewa Lapak KLiK" width="100%" />
+      <br>
+      <strong>Checkout & Pembayaran Midtrans</strong>
+      <br>
+      <sub>Pengisian detail unit laptop dan pembayaran prabayar melalui Midtrans Snap Sandbox.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/seller-dashboard.png" alt="Dashboard Penjual KLiK" width="100%" />
+      <br>
+      <strong>Dashboard Penjual</strong>
+      <br>
+      <sub>Pantau lapak aktif, sisa masa sewa, pembaruan unit, status terjual, dan riwayat banding.</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/admin-dashboard.png" alt="Panel Administrator KLiK" width="100%" />
+      <br>
+      <strong>Panel Administrator</strong>
+      <br>
+      <sub>Verifikasi KTM mahasiswa, moderasi listing, antrean laporan, banding, dan data master.</sub>
+    </td>
+  </tr>
+</table>
 
-> **Catatan Preview Mobile:** Letakkan tangkapan layar tampilan mobile (lebar viewport `390x844`) pada `assets/screenshots/mobile-view.png` untuk menampilkannya di bagian ini.
+### Autentikasi & Verifikasi Mahasiswa
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/auth-login.png" alt="Halaman Login KLiK" width="100%" />
+      <br>
+      <strong>Halaman Login (NIM)</strong>
+      <br>
+      <sub>Masuk menggunakan Nomor Induk Mahasiswa (NIM) dan kata sandi akun terdaftar.</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/auth-register.png" alt="Halaman Registrasi KLiK" width="100%" />
+      <br>
+      <strong>Registrasi & Unggah KTM</strong>
+      <br>
+      <sub>Pendaftaran mahasiswa PNP dilengkapi unggah foto KTM untuk proses verifikasi admin.</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
